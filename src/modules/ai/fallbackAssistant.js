@@ -27,19 +27,22 @@ function extractInlineDetails(text, existingLead = {}) {
     customerUpdates.email = emailMatch[0].toLowerCase();
   }
 
-  // Domain detection
-  if (/\b(have a domain|already have a domain|got a domain|own a domain|yes.*domain|domain is)\b/i.test(lower)) {
-    leadUpdates.has_domain = true;
-  } else if (/\b(no domain|don't have a domain|do not have a domain|need a domain|not yet.*domain)\b/i.test(lower)) {
+  // Domain detection (MUST check negative phrasing before positive so "I don't have a domain" sets false)
+  if (/\b(no domain|don'?t have a domain|do not have a domain|haven'?t got a domain|need a domain|not yet.*domain|don'?t own a domain)\b/i.test(lower)) {
     leadUpdates.has_domain = false;
+  } else if (/\b(have a domain|already have a domain|got a domain|own a domain|yes.*domain|domain is)\b/i.test(lower)) {
+    leadUpdates.has_domain = true;
   }
 
-  // Timeline detection
-  const timelineMatch = text.match(
-    /\b(asap|urgent|this week|next week|this month|next month|\d+\s*(?:days?|weeks?|months?)|by\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b/i
+  // Timeline detection (handles "By 10th December", "December 10", "3 weeks", "end of month", etc.)
+  const monthPat = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+  const timelineRx = new RegExp(
+    `\\b(asap|urgent|immediately|this week|next week|this month|next month|next year|end of (?:the )?(?:week|month|year)|in a (?:week|month)|\\d+\\s*(?:days?|weeks?|months?)|(?:by\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${monthPat}|(?:by\\s+)?${monthPat}\\s+\\d{1,2}(?:st|nd|rd|th)?|by\\s+${monthPat}|\\d{1,2}[\\/\\-]\\d{1,2}(?:[\\/\\-]\\d{2,4})?)\\b`,
+    'i'
   );
+  const timelineMatch = text.match(timelineRx);
   if (timelineMatch) {
-    leadUpdates.timeline = timelineMatch[0];
+    leadUpdates.timeline = timelineMatch[0].trim();
   }
 
   // Budget detection (only if customer voluntarily shares one)
@@ -50,46 +53,48 @@ function extractInlineDetails(text, existingLead = {}) {
     leadUpdates.budget = budgetMatch[0].trim();
   }
 
-  // Website subtype & purpose detection
-  if (/\b(e-?commerce|online store|online shop|sell products|shopify|storefront)\b/i.test(lower)) {
-    leadUpdates.service_category = 'website';
-    leadUpdates.project_type = 'E-commerce website';
-  } else if (/\b(portfolio|personal site|personal website)\b/i.test(lower)) {
-    leadUpdates.service_category = 'website';
-    leadUpdates.project_type = 'Personal portfolio website';
-  } else if (/\b(landing page)\b/i.test(lower)) {
-    leadUpdates.service_category = 'website';
-    leadUpdates.project_type = 'Landing page';
-  } else if (/\b(school|university|education|educational|course|learning)\b/i.test(lower)) {
-    if (/\b(system|management|portal|app|software)\b/i.test(lower)) {
-      leadUpdates.service_category = 'software';
-      leadUpdates.project_type = 'School management system';
-    } else {
+  // Website / software / AI subtype detection (only set service_category if not already established)
+  if (!existingLead?.service_category) {
+    if (/\b(e-?commerce|online store|online shop|sell products|shopify|storefront)\b/i.test(lower)) {
       leadUpdates.service_category = 'website';
-      leadUpdates.project_type = 'Educational website';
+      leadUpdates.project_type = 'E-commerce website';
+    } else if (/\b(portfolio|personal site|personal website)\b/i.test(lower)) {
+      leadUpdates.service_category = 'website';
+      leadUpdates.project_type = 'Personal portfolio website';
+    } else if (/\b(landing page)\b/i.test(lower)) {
+      leadUpdates.service_category = 'website';
+      leadUpdates.project_type = 'Landing page';
+    } else if (/\b(school|university|education|educational|course|learning)\b/i.test(lower)) {
+      if (/\b(system|management|portal|app|software)\b/i.test(lower)) {
+        leadUpdates.service_category = 'software';
+        leadUpdates.project_type = 'School management system';
+      } else {
+        leadUpdates.service_category = 'website';
+        leadUpdates.project_type = 'Educational website';
+      }
+    } else if (/\b(attendance)\b/i.test(lower)) {
+      leadUpdates.service_category = 'software';
+      leadUpdates.project_type = 'Attendance management system';
+    } else if (/\b(inventory|stock)\b/i.test(lower)) {
+      leadUpdates.service_category = 'software';
+      leadUpdates.project_type = 'Inventory management system';
+    } else if (/\b(chatbot|chat bot|whatsapp bot|virtual assistant|ai assistant|ai agent)\b/i.test(lower)) {
+      leadUpdates.service_category = 'ai';
+      leadUpdates.project_type = 'AI chatbot / virtual assistant';
+    } else if (/\b(automate|automation|workflow|streamline|repetitive)\b/i.test(lower)) {
+      leadUpdates.service_category = 'automation';
+      leadUpdates.project_type = 'Business workflow automation';
+    } else if (/\b(web\s?sit|webiste|wbsite|website|site for my|business online|get.*online|company site)\b/i.test(lower)) {
+      leadUpdates.service_category = 'website';
+      if (!existingLead?.project_type && /\b(company|business|clinic|restaurant|salon|shop|agency|firm)\b/i.test(lower)) {
+        leadUpdates.project_type = 'Business website';
+      }
+    } else if (/\b(software|web app|management system|dashboard|crm|erp)\b/i.test(lower)) {
+      leadUpdates.service_category = 'software';
+      leadUpdates.project_type = existingLead?.project_type || 'Custom web application / software';
+    } else if (/\b(\bai\b|artificial intelligence|machine learning|llm|gpt)\b/i.test(lower)) {
+      leadUpdates.service_category = 'ai';
     }
-  } else if (/\b(attendance)\b/i.test(lower)) {
-    leadUpdates.service_category = 'software';
-    leadUpdates.project_type = 'Attendance management system';
-  } else if (/\b(inventory|stock)\b/i.test(lower)) {
-    leadUpdates.service_category = 'software';
-    leadUpdates.project_type = 'Inventory management system';
-  } else if (/\b(chatbot|chat bot|whatsapp bot|virtual assistant|ai assistant|ai agent)\b/i.test(lower)) {
-    leadUpdates.service_category = 'ai';
-    leadUpdates.project_type = 'AI chatbot / virtual assistant';
-  } else if (/\b(automate|automation|workflow|streamline|repetitive)\b/i.test(lower)) {
-    leadUpdates.service_category = 'automation';
-    leadUpdates.project_type = 'Business workflow automation';
-  } else if (/\b(web\s?sit|webiste|wbsite|website|site for my|business online|get.*online|company site)\b/i.test(lower)) {
-    leadUpdates.service_category = 'website';
-    if (!existingLead?.project_type && /\b(company|business|clinic|restaurant|salon|shop|agency|firm)\b/i.test(lower)) {
-      leadUpdates.project_type = 'Business website';
-    }
-  } else if (/\b(software|web app|management system|dashboard|crm|erp)\b/i.test(lower)) {
-    leadUpdates.service_category = 'software';
-    leadUpdates.project_type = existingLead?.project_type || 'Custom web application / software';
-  } else if (/\b(\bai\b|artificial intelligence|machine learning|llm|gpt)\b/i.test(lower)) {
-    leadUpdates.service_category = 'ai';
   }
 
   // Feature cues
@@ -119,7 +124,11 @@ function extractInlineDetails(text, existingLead = {}) {
 
   // If currently in discovery and user writes a descriptive sentence, capture purpose / business problem
   const isPureShortMeta =
-    text.length < 24 && (Boolean(timelineMatch) || Boolean(budgetMatch) || /\bdomain\b/i.test(lower));
+    text.length < 32 &&
+    (Boolean(timelineMatch) ||
+      Boolean(budgetMatch) ||
+      leadUpdates.has_domain !== undefined ||
+      /^(yes|no|yeah|nope|not sure|none|nothing)[!.?\s]*$/i.test(lower));
 
   if (existingLead?.service_category === 'website' && !existingLead.purpose && text.length >= 18 && !isPureShortMeta) {
     leadUpdates.purpose = text.slice(0, 240);
@@ -155,8 +164,11 @@ function buildRequirementsSummary(lead, customer) {
   return parts.join('\n');
 }
 
-function generateFallbackResponse({ userMessage, customer = {}, lead = null, knowledgeBase = [] }) {
+function generateFallbackResponse({ userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
   let text = String(userMessage || '').trim();
+  const lastAssistantMsg = [...(historyMessages || [])]
+    .reverse()
+    .find((m) => m.direction === 'outbound')?.content || '';
 
   // Map quick numeric option replies from Baileys formatted menus
   if (!lead?.service_category) {
@@ -383,6 +395,42 @@ function generateFallbackResponse({ userMessage, customer = {}, lead = null, kno
         };
       }
       if (!mergedLead.timeline) {
+        const alreadyAskedTimeline = /when would you like.*completed|target completion date|timeframe/i.test(
+          lastAssistantMsg
+        );
+        if (alreadyAskedTimeline) {
+          if (/^(yes|yeah|yep|sure|i do)[!.?\s]*$/i.test(lower)) {
+            return {
+              reply:
+                'Awesome! What target date or timeframe are you aiming for, and what budget range did you have in mind?',
+              intent: 'discovery',
+              customer_updates: customerUpdates,
+              lead_updates: { ...leadUpdates, status: 'discovering' },
+              needs_handover: false,
+              handover_reason: null,
+              show_service_list: false,
+              conversation_summary: `Following up on specific timeline and budget for ${mergedLead.project_type}.`,
+              provider: 'fallback'
+            };
+          }
+          // Treat any other follow-up reply to the timeline question as their timeline so we never loop
+          mergedLead.timeline = /^(no|nope|not sure|flexible|none|anytime)[!.?\s]*$/i.test(lower)
+            ? 'Flexible / TBD'
+            : text.slice(0, 120);
+          leadUpdates.timeline = mergedLead.timeline;
+          const summary = buildRequirementsSummary(mergedLead, { ...customer, ...customerUpdates });
+          return {
+            reply: `Thanks for sharing those details! Here's a quick summary of your project so far:\n\n${summary}\n\nWould you like me to connect you with the developer so they can follow up with next steps and a quotation?`,
+            intent: 'discovery',
+            customer_updates: customerUpdates,
+            lead_updates: { ...leadUpdates, status: 'qualified', ready_for_summary: true, summary },
+            needs_handover: false,
+            handover_reason: null,
+            show_service_list: false,
+            conversation_summary: `Qualified ${cat} enquiry ready for developer follow-up.`,
+            provider: 'fallback'
+          };
+        }
         return {
           reply:
             'Great! When would you like the website completed, and do you have an estimated budget in mind (optional)?',

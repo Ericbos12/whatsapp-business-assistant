@@ -155,3 +155,34 @@ test('Recovers gracefully if external LLM provider fails', async () => {
     await ctx.close();
   }
 });
+
+test('Handles negative domain reply, short Yes, and natural dates like "By 10th December" without looping', async () => {
+  const ctx = await startTestServer();
+  try {
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'nd-1', from: '233209111111', name: 'Eric', body: 'I need a personal portfolio website' })
+    );
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'nd-2', from: '233209111111', name: 'Eric', body: 'To showcase my software engineering projects' })
+    );
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'nd-3', from: '233209111111', name: 'Eric', body: "I don't have a domain name" })
+    );
+
+    const yesReply = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'nd-4', from: '233209111111', name: 'Eric', body: 'Yes' })
+    );
+    assert.match(yesReply.json.results[0].replies[0], /target date|timeframe|budget range/i);
+
+    const dateReply = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'nd-5', from: '233209111111', name: 'Eric', body: 'By 10th December' })
+    );
+    assert.match(dateReply.json.results[0].replies[0], /summary of your project/i);
+
+    const leads = await ctx.db.listLeads();
+    assert.equal(leads[0].has_domain, false);
+    assert.match(leads[0].timeline, /10th December/i);
+  } finally {
+    await ctx.close();
+  }
+});

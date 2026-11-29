@@ -1,6 +1,51 @@
 const axios = require('axios');
 const { getEnv } = require('../../config/env');
 const { safeJsonParse } = require('../../utils/sanitize');
+const { logger } = require('../../utils/logger');
+
+const DEFAULT_FALLBACK_MODELS = [
+  'gemini-flash-lite-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-flash-latest'
+];
+
+function stripCodeFences(text) {
+  return String(text || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+}
+
+function buildGeminiContents(historyMessages, userMessage) {
+  const contents = [];
+  for (const msg of historyMessages || []) {
+    const role = msg.direction === 'inbound' ? 'user' : 'model';
+    const text = String(msg.content || '').trim();
+    if (!text) continue;
+    // Merge consecutive messages of the same role so Gemini alternating-role rules are always respected
+    if (contents.length > 0 && contents[contents.length - 1].role === role) {
+      contents[contents.length - 1].parts[0].text += `\n${text}`;
+    } else {
+      contents.push({ role, parts: [{ text }] });
+    }
+  }
+
+  // Gemini requires conversations to start with a user turn
+  while (contents.length > 0 && contents[0].role !== 'user') {
+    contents.shift();
+  }
+
+  const cleanUser = String(userMessage || '').trim();
+  if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
+    contents[contents.length - 1].parts[0].text += `\n${cleanUser}`;
+  } else {
+    contents.push({ role: 'user', parts: [{ text: cleanUser }] });
+  }
+
+  return contents;
+}
 
 async function generateWithGemini({ systemPrompt, historyMessages, userMessage, httpClient = axios }) {
   const env = getEnv();
@@ -8,45 +53,50 @@ async function generateWithGemini({ systemPrompt, historyMessages, userMessage, 
     throw new Error('GEMINI_API_KEY is not configured');
   }
 
-  const contents = [];
-  for (const msg of historyMessages) {
-    contents.push({
-      role: msg.direction === 'inbound' ? 'user' : 'model',
-      parts: [{ text: msg.content }]
-    });
-  }
-  contents.push({
-    role: 'user',
-    parts: [{ text: userMessage }]
-  });
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${env.geminiModel}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
-  const res = await httpClient.post(
-    url,
-    {
-      systemInstruction: {
-        parts: [{ text: systemPrompt }]
-      },
-      contents,
-      generationConfig: {
-        temperature: 0.4,
-        maxOutputTokens: 700,
-        responseMimeType: 'application/json'
-      }
-    },
-    {
-      headers: { 'Content-Type': 'application/json' },
-      timeout: env.aiTimeoutMs
-    }
+  const contents = buildGeminiContents(historyMessages, userMessage);
+  const candidateModels = Array.from(
+    new Set([env.geminiModel, ...DEFAULT_FALLBACK_MODELS].filter(Boolean))
   );
 
-  const parts = res.data?.candidates?.[0]?.content?.parts || [];
-  const rawText = parts.map((p) => p.text || '').join('').trim();
-  const parsed = safeJsonParse(rawText);
-  if (!parsed || typeof parsed.reply !== 'string') {
-    throw new Error('Gemini returned invalid JSON payload');
+  let lastError = null;
+
+  for (const model of candidateModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
+    try {
+      const res = await httpClient.post(
+        url,
+        {
+          systemInstruction: {
+            parts: [{ text: systemPrompt }]
+          },
+          contents,
+          generationConfig: {
+            temperature: 0.4,
+            maxOutputTokens: 700,
+            responseMimeType: 'application/json'
+          }
+        },
+        {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: Math.min(env.aiTimeoutMs, 15000)
+        }
+      );
+
+      const parts = res.data?.candidates?.[0]?.content?.parts || [];
+      const rawText = stripCodeFences(parts.map((p) => p.text || '').join(''));
+      const parsed = safeJsonParse(rawText);
+      if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+        return { ...parsed, provider: `gemini:${model}` };
+      }
+      lastError = new Error(`Gemini (${model}) returned invalid JSON payload`);
+    } catch (err) {
+      const status = err.response?.status;
+      logger.warn({ model, status, err: err.message }, 'Gemini model attempt failed; trying next');
+      lastError = err;
+    }
   }
-  return { ...parsed, provider: 'gemini' };
+
+  throw lastError || new Error('All Gemini models failed');
 }
 
 module.exports = { generateWithGemini };
