@@ -94,7 +94,7 @@ test('BaileysWhatsAppClient integrates end-to-end with MessageProcessor and deve
   assert.equal(sent.length, 1);
   assert.equal(sent[0].jid, '233241111111@s.whatsapp.net');
   assert.ok(sent[0].text.startsWith(WELCOME_MESSAGE));
-  assert.match(sent[0].text, /1\. Website Development/);
+  assert.match(sent[0].text, /1\. WhatsApp Chatbot/);
 
   // 2. Replying "3" triggers verified handover directly to developer over Baileys
   const incoming2 = parseBaileysMessage({

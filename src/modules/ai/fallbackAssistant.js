@@ -1,14 +1,48 @@
 const {
   AI_IDENTITY_DISCLOSURE,
-  FALLBACK_CONFUSED_MESSAGE
+  FALLBACK_CONFUSED_MESSAGE,
+  GENERAL_IT_FALLBACK
 } = require('../../config/constants');
 const { isValidEmail } = require('../../utils/sanitize');
 
 /**
  * Context-aware fallback NLU engine used when no external LLM key is configured
  * or when an upstream AI provider temporarily fails.
- * Handles typos, informal phrasing, progressive project discovery, and strict grounding.
+ * Dynamically reads approved WhatsApp chatbot pricing from the editable Knowledge Base.
  */
+
+function parseChatbotPricingFromKB(knowledgeBase = []) {
+  const item = knowledgeBase.find((k) => k.slug === 'pricing-whatsapp-chatbot' && k.is_active !== false);
+  const content = item?.content || '';
+  const devMatch = content.match(/Initial Development Fee:\s*([A-Z]{2,4}\s*[\d,]+(?:\.\d+)?)/i);
+  const hostMatch = content.match(/Monthly Hosting[^:]*:\s*([A-Z]{2,4}\s*[\d,]+(?:\.\d+)?)/i);
+  const firstMonthMatch = content.match(/First Month Total:\s*([A-Z]{2,4}\s*[\d,]+(?:\.\d+)?)/i);
+
+  if (devMatch && hostMatch) {
+    const devFee = devMatch[1].trim();
+    const monthlyFee = hostMatch[1].trim();
+    const firstMonth = firstMonthMatch ? firstMonthMatch[1].trim() : null;
+    return { devFee, monthlyFee, firstMonth, hasPricing: true };
+  }
+  return { devFee: null, monthlyFee: null, firstMonth: null, hasPricing: false };
+}
+
+function formatChatbotPricingReply(pricing) {
+  if (!pricing.hasPricing) {
+    return 'Pricing depends on the chatbot features and requirements. Could you tell me a bit about your business so the developer can provide a clear quotation?';
+  }
+  const firstLine = pricing.firstMonth
+    ? `So, you pay ${pricing.firstMonth} for the first month, which includes development and the first month's hosting. After that, you only pay ${pricing.monthlyFee} monthly for hosting.`
+    : `After the one-time setup, you only pay ${pricing.monthlyFee} monthly for hosting.`;
+
+  return (
+    'Our WhatsApp chatbot development package is structured into two payments:\n\n' +
+    `• ${pricing.devFee} one-time development fee for creating and setting up your chatbot.\n` +
+    `• ${pricing.monthlyFee} monthly hosting fee to keep your chatbot running.\n\n` +
+    `${firstLine}\n\n` +
+    'Would you like us to create a WhatsApp chatbot for your business?'
+  );
+}
 
 function extractInlineDetails(text, existingLead = {}) {
   const lower = text.toLowerCase();
@@ -17,8 +51,21 @@ function extractInlineDetails(text, existingLead = {}) {
 
   // Name extraction ("my name is Jane", "I'm John")
   const nameMatch = text.match(/(?:my name is|i am|i'm|call me)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/i);
-  if (nameMatch && !/^(looking|interested|trying|building|needing|wanting|good|fine|doing|well)$/i.test(nameMatch[1])) {
+  if (
+    nameMatch &&
+    !/^(looking|interested|trying|building|needing|wanting|good|fine|doing|well|asking|here)$/i.test(
+      nameMatch[1]
+    )
+  ) {
     customerUpdates.name = nameMatch[1].trim();
+  }
+
+  // Company / business name extraction
+  const companyMatch = text.match(
+    /(?:my business is|business name is|company is|called|named|we are)\s+([A-Za-z0-9&' .-]{2,50}?)(?:[.,!?]|$)/i
+  );
+  if (companyMatch && companyMatch[1].trim().length >= 2) {
+    customerUpdates.company = companyMatch[1].trim();
   }
 
   // Email extraction
@@ -27,15 +74,24 @@ function extractInlineDetails(text, existingLead = {}) {
     customerUpdates.email = emailMatch[0].toLowerCase();
   }
 
-  // Domain detection (MUST check negative phrasing before positive so "I don't have a domain" sets false)
-  if (/\b(no domain|don'?t have a domain|do not have a domain|haven'?t got a domain|need a domain|not yet.*domain|don'?t own a domain)\b/i.test(lower)) {
+  // Domain detection (check negative FIRST so "I don't have a domain" sets false)
+  if (
+    /\b(no domain|don'?t have a domain|do not have a domain|haven'?t got a domain|need a domain|not yet.*domain|don'?t own a domain)\b/i.test(
+      lower
+    )
+  ) {
     leadUpdates.has_domain = false;
-  } else if (/\b(have a domain|already have a domain|got a domain|own a domain|yes.*domain|domain is)\b/i.test(lower)) {
+  } else if (
+    /\b(have a domain|already have a domain|got a domain|own a domain|yes.*domain|domain is)\b/i.test(
+      lower
+    )
+  ) {
     leadUpdates.has_domain = true;
   }
 
   // Timeline detection (handles "By 10th December", "December 10", "3 weeks", "end of month", etc.)
-  const monthPat = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+  const monthPat =
+    '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
   const timelineRx = new RegExp(
     `\\b(asap|urgent|immediately|this week|next week|this month|next month|next year|end of (?:the )?(?:week|month|year)|in a (?:week|month)|\\d+\\s*(?:days?|weeks?|months?)|(?:by\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${monthPat}|(?:by\\s+)?${monthPat}\\s+\\d{1,2}(?:st|nd|rd|th)?|by\\s+${monthPat}|\\d{1,2}[\\/\\-]\\d{1,2}(?:[\\/\\-]\\d{2,4})?)\\b`,
     'i'
@@ -47,15 +103,18 @@ function extractInlineDetails(text, existingLead = {}) {
 
   // Budget detection (only if customer voluntarily shares one)
   const budgetMatch = text.match(
-    /(?:budget(?:\s+is|\s+of|\s+around)?\s*)?(?:\$|usd|ghs|cedis|eur|£|€)\s*[\d,]+(?:\s*-\s*[\d,]+)?|[\d,]+\s*(?:usd|dollars|ghs|cedis|euros|pounds)/i
+    /(?:budget(?:\s+is|\s+of|\s+around)?\s*)?(?:\$|usd|ghs|gh¢|cedis|eur|£|€)\s*[\d,]+(?:\s*-\s*[\d,]+)?|[\d,]+\s*(?:usd|dollars|ghs|cedis|euros|pounds)/i
   );
   if (budgetMatch) {
     leadUpdates.budget = budgetMatch[0].trim();
   }
 
-  // Website / software / AI subtype detection (only set service_category if not already established)
+  // Service category detection (only set if not already established in this conversation)
   if (!existingLead?.service_category) {
-    if (/\b(e-?commerce|online store|online shop|sell products|shopify|storefront)\b/i.test(lower)) {
+    if (/\b(whatsapp\s*(?:chat\s?)?bot|whatsapp\s*(?:ai|assistant|automation)|chat\s?bot|virtual assistant)\b/i.test(lower)) {
+      leadUpdates.service_category = 'whatsapp_chatbot';
+      leadUpdates.project_type = 'WhatsApp AI chatbot';
+    } else if (/\b(e-?commerce|online store|online shop|sell products|shopify|storefront)\b/i.test(lower)) {
       leadUpdates.service_category = 'website';
       leadUpdates.project_type = 'E-commerce website';
     } else if (/\b(portfolio|personal site|personal website)\b/i.test(lower)) {
@@ -78,22 +137,20 @@ function extractInlineDetails(text, existingLead = {}) {
     } else if (/\b(inventory|stock)\b/i.test(lower)) {
       leadUpdates.service_category = 'software';
       leadUpdates.project_type = 'Inventory management system';
-    } else if (/\b(chatbot|chat bot|whatsapp bot|virtual assistant|ai assistant|ai agent)\b/i.test(lower)) {
-      leadUpdates.service_category = 'ai';
-      leadUpdates.project_type = 'AI chatbot / virtual assistant';
-    } else if (/\b(automate|automation|workflow|streamline|repetitive)\b/i.test(lower)) {
-      leadUpdates.service_category = 'automation';
-      leadUpdates.project_type = 'Business workflow automation';
     } else if (/\b(web\s?sit|webiste|wbsite|website|site for my|business online|get.*online|company site)\b/i.test(lower)) {
       leadUpdates.service_category = 'website';
-      if (!existingLead?.project_type && /\b(company|business|clinic|restaurant|salon|shop|agency|firm)\b/i.test(lower)) {
+      if (/\b(company|business|clinic|restaurant|salon|shop|agency|firm)\b/i.test(lower)) {
         leadUpdates.project_type = 'Business website';
       }
-    } else if (/\b(software|web app|management system|dashboard|crm|erp)\b/i.test(lower)) {
+    } else if (/\b(software|web app|management system|dashboard|crm|erp|database)\b/i.test(lower)) {
       leadUpdates.service_category = 'software';
-      leadUpdates.project_type = existingLead?.project_type || 'Custom web application / software';
-    } else if (/\b(\bai\b|artificial intelligence|machine learning|llm|gpt)\b/i.test(lower)) {
+      leadUpdates.project_type = 'Custom web application / software';
+    } else if (/\b(\bai\b|artificial intelligence|machine learning|automate|automation|workflow)\b/i.test(lower)) {
       leadUpdates.service_category = 'ai';
+      leadUpdates.project_type = 'AI / Business automation solution';
+    } else if (/\b(it support|tech support|it service|it solution|network|server|computer|email setup|cloud|mobile app|consulting)\b/i.test(lower)) {
+      leadUpdates.service_category = 'general_it';
+      leadUpdates.project_type = 'General IT solution';
     }
   }
 
@@ -102,7 +159,7 @@ function extractInlineDetails(text, existingLead = {}) {
     ['booking', 'Online booking / appointments'],
     ['payment', 'Online payments'],
     ['momo', 'Mobile money payments'],
-    ['chat', 'Live / AI chat'],
+    ['chat', 'Automated / AI chat'],
     ['whatsapp', 'WhatsApp integration'],
     ['dashboard', 'Admin dashboard'],
     ['login', 'User accounts / login'],
@@ -110,19 +167,24 @@ function extractInlineDetails(text, existingLead = {}) {
     ['blog', 'Blog / news section'],
     ['report', 'Analytics & reports'],
     ['qr', 'QR code support'],
-    ['notification', 'Automated notifications']
+    ['notification', 'Automated notifications'],
+    ['hosting', 'Web hosting'],
+    ['order', 'Order / lead capture'],
+    ['support', 'Customer support automation']
   ];
   for (const [kw, label] of featureKeywords) {
     if (lower.includes(kw)) leadUpdates.features.push(label);
   }
 
-  // Existing software cues for AI / automation
-  const swMatch = text.match(/\b(excel|google sheets|wordpress|shopify|hubspot|salesforce|quickbooks|zoho|whatsapp business|notion|airtable)\b/i);
+  // Existing software cues
+  const swMatch = text.match(
+    /\b(excel|google sheets|wordpress|shopify|hubspot|salesforce|quickbooks|zoho|whatsapp business|notion|airtable)\b/i
+  );
   if (swMatch) {
     leadUpdates.existing_software = swMatch[0];
   }
 
-  // If currently in discovery and user writes a descriptive sentence, capture purpose / business problem
+  // Capture descriptive purpose / business problem without overwriting with short meta replies
   const isPureShortMeta =
     text.length < 32 &&
     (Boolean(timelineMatch) ||
@@ -130,11 +192,16 @@ function extractInlineDetails(text, existingLead = {}) {
       leadUpdates.has_domain !== undefined ||
       /^(yes|no|yeah|nope|not sure|none|nothing)[!.?\s]*$/i.test(lower));
 
-  if (existingLead?.service_category === 'website' && !existingLead.purpose && text.length >= 18 && !isPureShortMeta) {
+  if (
+    ['website', 'whatsapp_chatbot'].includes(existingLead?.service_category) &&
+    !existingLead.purpose &&
+    text.length >= 18 &&
+    !isPureShortMeta
+  ) {
     leadUpdates.purpose = text.slice(0, 240);
   }
   if (
-    ['ai', 'automation', 'software'].includes(existingLead?.service_category) &&
+    ['ai', 'software', 'general_it'].includes(existingLead?.service_category) &&
     !existingLead.business_problem &&
     text.length >= 18 &&
     !isPureShortMeta
@@ -145,35 +212,42 @@ function extractInlineDetails(text, existingLead = {}) {
   return { customerUpdates, leadUpdates };
 }
 
-function buildRequirementsSummary(lead, customer) {
+function buildRequirementsSummary(lead, customer, knowledgeBase = []) {
   const parts = [];
   if (customer?.name) parts.push(`• Name: ${customer.name}`);
-  if (lead.service_category) parts.push(`• Service: ${lead.service_category}`);
-  if (lead.project_type) parts.push(`• Project Type: ${lead.project_type}`);
-  if (lead.purpose) parts.push(`• Purpose: ${lead.purpose}`);
-  if (lead.business_problem) parts.push(`• Goal / Problem: ${lead.business_problem}`);
+  if (customer?.company) parts.push(`• Business: ${customer.company}`);
+  if (lead.service_category) parts.push(`• Service: ${lead.service_category.replace('_', ' ')}`);
+  if (lead.project_type) parts.push(`• Solution / Type: ${lead.project_type}`);
+  if (lead.purpose) parts.push(`• Goal / Purpose: ${lead.purpose}`);
+  if (lead.business_problem) parts.push(`• Business Problem: ${lead.business_problem}`);
   if (lead.has_domain !== null && lead.has_domain !== undefined) {
     parts.push(`• Domain Name: ${lead.has_domain ? 'Already owned' : 'Needs domain setup'}`);
   }
   if (lead.existing_software) parts.push(`• Current Software: ${lead.existing_software}`);
   if (Array.isArray(lead.features) && lead.features.length > 0) {
-    parts.push(`• Preferred Features: ${lead.features.join(', ')}`);
+    parts.push(`• Main Features: ${lead.features.join(', ')}`);
   }
   if (lead.timeline) parts.push(`• Expected Timeline: ${lead.timeline}`);
   if (lead.budget) parts.push(`• Estimated Budget: ${lead.budget}`);
+
+  if (lead.service_category === 'whatsapp_chatbot') {
+    const pricing = parseChatbotPricingFromKB(knowledgeBase);
+    if (pricing.hasPricing) {
+      parts.push(`\nPricing:\n• Development: ${pricing.devFee} (one-time)\n• Monthly hosting: ${pricing.monthlyFee} (recurring)`);
+    }
+  }
   return parts.join('\n');
 }
 
 function generateFallbackResponse({ userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
   let text = String(userMessage || '').trim();
-  const lastAssistantMsg = [...(historyMessages || [])]
-    .reverse()
-    .find((m) => m.direction === 'outbound')?.content || '';
+  const lastAssistantMsg =
+    [...(historyMessages || [])].reverse().find((m) => m.direction === 'outbound')?.content || '';
 
   // Map quick numeric option replies from Baileys formatted menus
   if (!lead?.service_category) {
-    if (text === '1') text = 'I am interested in Website Development';
-    else if (text === '2') text = 'I am interested in AI Solutions and Chatbots';
+    if (text === '1') text = 'I am interested in a WhatsApp Chatbot';
+    else if (text === '2') text = 'I am interested in Website Development';
     else if (text === '3') {
       return {
         reply: '',
@@ -190,8 +264,9 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
   }
 
   const lower = text.toLowerCase();
+  const chatbotPricing = parseChatbotPricingFromKB(knowledgeBase);
 
-  // 1. Honesty check: "Are you a human or AI/bot?"
+  // 1. Honesty check: "Are you human / a bot?"
   if (/\b(are you human|are you a human|are you real|are you a bot|are you ai|real person)\b/i.test(lower)) {
     return {
       reply: AI_IDENTITY_DISCLOSURE,
@@ -209,7 +284,7 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
   // 2. Approval to connect with developer after summary
   if (
     lead?.status === 'qualified' &&
-    /^(yes|yeah|yep|sure|please|ok|okay|connect me|go ahead|yes please)\b/i.test(lower)
+    /^(yes|yeah|yep|sure|please|ok|okay|connect me|go ahead|yes please|forward it)\b/i.test(lower)
   ) {
     return {
       reply: '',
@@ -224,7 +299,23 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
     };
   }
 
-  // 3. Ordinary greetings & general conversation (Section 9)
+  // 3. Why is there a monthly payment?
+  if (/\b(why.*monthly|why.*every month|why.*recurring|what.*100.*for|what.*hosting fee|lifetime hosting)\b/i.test(lower)) {
+    const monthlyFee = chatbotPricing.monthlyFee || 'the monthly hosting fee';
+    return {
+      reply: `The ${monthlyFee} monthly payment covers the hosting and continued operation of your chatbot. It helps keep your automated assistant available 24/7 to serve your customers (the initial development fee covers setup and creation, not lifetime hosting).`,
+      intent: 'pricing',
+      customer_updates: {},
+      lead_updates: {},
+      needs_handover: false,
+      handover_reason: null,
+      show_service_list: false,
+      conversation_summary: lead?.summary || 'Explained monthly hosting and maintenance fee.',
+      provider: 'fallback'
+    };
+  }
+
+  // 4. Ordinary greetings & general overview
   if (/^(hi|hello|hey|good morning|good afternoon|good evening)[!.?]*$/i.test(lower)) {
     return {
       reply: 'Hello! 👋 Welcome. How can I help you today?',
@@ -241,7 +332,7 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
 
   if (/\b(how are you|how're you|how r u|how are u)\b/i.test(lower)) {
     return {
-      reply: "I'm doing well, thank you! How can I assist you with your website or AI project today?",
+      reply: "I'm doing well, thank you! How can I assist you with a WhatsApp chatbot, website, software, or IT project today?",
       intent: 'greeting',
       customer_updates: {},
       lead_updates: {},
@@ -254,12 +345,10 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
   }
 
   if (/\b(what do you do|your services|what services|what can you build|list.*services|explore.*services)\b/i.test(lower)) {
-    const customOverview = knowledgeBase.find((k) => k.slug === 'business-overview' && k.is_active);
-    const reply =
-      'We develop professional websites, custom software, AI-powered solutions, and business automation that help businesses work smarter and grow digitally.\n\n' +
-      'Which area are you most interested in exploring—a website, custom software, an AI solution, or automating a business workflow?';
     return {
-      reply: customOverview ? reply : reply,
+      reply:
+        'We provide WhatsApp chatbot development (our featured service), website development, custom software, AI solutions, and general IT consulting to help businesses work smarter.\n\n' +
+        'Which service are you interested in, or what IT problem can we help you solve?',
       intent: 'services',
       customer_updates: {},
       lead_updates: {},
@@ -271,42 +360,97 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
     };
   }
 
-  // 4. Extract structured details from this message
+  // 5. Extract structured details from this message
   const { customerUpdates, leadUpdates } = extractInlineDetails(text, lead || {});
   const mergedLead = {
     ...(lead || {}),
-    ...Object.fromEntries(Object.entries(leadUpdates).filter(([, v]) => v !== undefined && v !== null && (!Array.isArray(v) || v.length > 0))),
+    ...Object.fromEntries(
+      Object.entries(leadUpdates).filter(
+        ([, v]) => v !== undefined && v !== null && (!Array.isArray(v) || v.length > 0)
+      )
+    ),
     features: Array.from(new Set([...(lead?.features || []), ...(leadUpdates.features || [])]))
   };
 
-  // 5. Pricing questions (never invent prices)
+  // 6. Pricing questions (exact KB pricing for WhatsApp chatbots; flexible quote for websites/software/IT)
   if (/\b(how much|price|pricing|cost|quote|quotation|charge|fee|rates?)\b/i.test(lower)) {
-    const svc = mergedLead.service_category;
-    const followUp =
-      svc === 'website'
-        ? 'What type of website are you looking to build and what is its main goal?'
-        : 'Could you tell me a little about what you want to build so the developer can provide a suitable quotation?';
+    const mentionsChatbot =
+      /\b(whatsapp|chat\s?bot|bot)\b/i.test(lower) || mergedLead.service_category === 'whatsapp_chatbot';
+    const mentionsWebsite =
+      /\b(web\s?sit|webiste|wbsite|website|landing page|portfolio|e-?commerce)\b/i.test(lower) ||
+      mergedLead.service_category === 'website';
+
+    if (mentionsChatbot && !mentionsWebsite) {
+      return {
+        reply: formatChatbotPricingReply(chatbotPricing),
+        intent: 'pricing',
+        customer_updates: customerUpdates,
+        lead_updates: { ...leadUpdates, service_category: 'whatsapp_chatbot' },
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: 'Customer asked about WhatsApp chatbot pricing.',
+        provider: 'fallback'
+      };
+    }
+
+    if (mentionsWebsite) {
+      return {
+        reply:
+          'Our website development pricing is not fixed—it depends on the type of website, number of pages, features, complexity, and your budget. Could you tell me what kind of website you want to build so the developer can prepare a suitable quotation?',
+        intent: 'pricing',
+        customer_updates: customerUpdates,
+        lead_updates: { ...leadUpdates, service_category: 'website' },
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: 'Customer asked about website development pricing.',
+        provider: 'fallback'
+      };
+    }
+
     return {
-      reply: `Pricing depends on the project's requirements, complexity, and features. ${followUp}`,
+      reply:
+        "Pricing depends on the project's requirements, complexity, and features (for standard WhatsApp chatbots, we have a set package—just ask if you'd like those details!). Could you tell me a little about what you want to build so we can provide accurate pricing or a tailored quotation?",
       intent: 'pricing',
       customer_updates: customerUpdates,
       lead_updates: leadUpdates,
       needs_handover: false,
       handover_reason: null,
       show_service_list: false,
-      conversation_summary: `Customer asked about pricing${svc ? ` for ${svc}` : ''}.`,
+      conversation_summary: 'Customer asked general pricing question.',
       provider: 'fallback'
     };
   }
 
-  // 6. Specific AI chatbot inquiry (Section 9)
+  // 7. Direct general IT support / unlisted IT enquiry (NEVER reject!)
+  if (
+    /\b(do you provide it|it support|tech support|fix.*computer|network|server|email setup|other it)\b/i.test(
+      lower
+    ) &&
+    !lead?.service_category
+  ) {
+    return {
+      reply: GENERAL_IT_FALLBACK,
+      intent: 'general_it',
+      customer_updates: customerUpdates,
+      lead_updates: { ...leadUpdates, service_category: 'general_it', status: 'discovering' },
+      needs_handover: false,
+      handover_reason: null,
+      show_service_list: false,
+      conversation_summary: 'Customer asked about general IT solutions.',
+      provider: 'fallback'
+    };
+  }
+
+  // 8. Specific AI chatbot capability question
   if (/\b(do you build|can you build|can you make|do you develop).*(chat\s?bots?|ai\s?bots?)\b/i.test(lower)) {
     return {
       reply:
-        'Absolutely! We develop intelligent AI chatbots for customer support, automated enquiries, virtual business assistants, and workflow automation. What kind of chatbot are you interested in?',
-      intent: 'ai',
+        'Absolutely! WhatsApp AI chatbots are our main featured service—we build automated customer support, enquiry handling, and AI business assistants. What kind of business are you looking to build a chatbot for?',
+      intent: 'whatsapp_chatbot',
       customer_updates: customerUpdates,
-      lead_updates: { ...leadUpdates, service_category: 'ai', project_type: 'AI chatbot' },
+      lead_updates: { ...leadUpdates, service_category: 'whatsapp_chatbot', project_type: 'WhatsApp AI chatbot' },
       needs_handover: false,
       handover_reason: null,
       show_service_list: false,
@@ -315,12 +459,10 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
     };
   }
 
-  // 7. Progressive discovery when a service category is identified
+  // 9. Progressive discovery when a service category is identified
   if (mergedLead.service_category) {
     const cat = mergedLead.service_category;
-    const isWebsite = cat === 'website';
 
-    // Check if we have enough core details to summarize
     const websiteFieldsCount = [
       mergedLead.project_type,
       mergedLead.purpose,
@@ -329,17 +471,32 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
       mergedLead.timeline
     ].filter(Boolean).length;
 
-    const aiSoftFieldsCount = [
+    const chatbotFieldsCount = [
+      customer?.company || customerUpdates.company,
+      mergedLead.purpose,
+      mergedLead.features?.length ? 'yes' : null,
+      mergedLead.timeline
+    ].filter(Boolean).length;
+
+    const otherFieldsCount = [
       mergedLead.project_type,
       mergedLead.business_problem || mergedLead.purpose,
       mergedLead.features?.length ? 'yes' : null,
       mergedLead.timeline
     ].filter(Boolean).length;
 
-    if ((isWebsite && websiteFieldsCount >= 4) || (!isWebsite && aiSoftFieldsCount >= 3)) {
-      const summary = buildRequirementsSummary(mergedLead, { ...customer, ...customerUpdates });
+    if (
+      (cat === 'website' && websiteFieldsCount >= 4) ||
+      (cat === 'whatsapp_chatbot' && chatbotFieldsCount >= 3) ||
+      (!['website', 'whatsapp_chatbot'].includes(cat) && otherFieldsCount >= 3)
+    ) {
+      const summary = buildRequirementsSummary(
+        mergedLead,
+        { ...customer, ...customerUpdates },
+        knowledgeBase
+      );
       return {
-        reply: `Thanks for sharing those details! Here's a quick summary of your project so far:\n\n${summary}\n\nWould you like me to connect you with the developer so they can follow up with next steps and a quotation?`,
+        reply: `Thank you for sharing your requirements! Here's a summary of your project:\n\n${summary}\n\nWould you like me to forward your requirements to the developer so you can proceed?`,
         intent: 'discovery',
         customer_updates: customerUpdates,
         lead_updates: { ...leadUpdates, status: 'qualified', ready_for_summary: true, summary },
@@ -351,12 +508,56 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
       };
     }
 
-    // Ask 1-2 natural next questions (never repeating known fields)
-    if (isWebsite) {
+    if (cat === 'whatsapp_chatbot') {
+      if (!customer?.company && !customerUpdates.company) {
+        return {
+          reply:
+            "Great choice! Our WhatsApp chatbots handle customer enquiries and support 24/7. What is your business or organization name, and what type of business do you run?",
+          intent: 'whatsapp_chatbot',
+          customer_updates: customerUpdates,
+          lead_updates: { ...leadUpdates, status: 'discovering' },
+          needs_handover: false,
+          handover_reason: null,
+          show_service_list: false,
+          conversation_summary: 'WhatsApp chatbot enquiry started.',
+          provider: 'fallback'
+        };
+      }
+      if (!mergedLead.purpose) {
+        return {
+          reply:
+            'Thanks! What main tasks would you like the chatbot to handle, and would you prefer simple automated menus or an AI-powered conversational assistant?',
+          intent: 'discovery',
+          customer_updates: customerUpdates,
+          lead_updates: { ...leadUpdates, status: 'discovering' },
+          needs_handover: false,
+          handover_reason: null,
+          show_service_list: false,
+          conversation_summary: 'Gathering chatbot goals and features.',
+          provider: 'fallback'
+        };
+      }
+      if (!mergedLead.timeline) {
+        return {
+          reply:
+            'Awesome! Do you have any special features in mind, and when would you like the chatbot launched?',
+          intent: 'discovery',
+          customer_updates: customerUpdates,
+          lead_updates: { ...leadUpdates, status: 'discovering' },
+          needs_handover: false,
+          handover_reason: null,
+          show_service_list: false,
+          conversation_summary: 'Gathering chatbot timeline and special features.',
+          provider: 'fallback'
+        };
+      }
+    }
+
+    if (cat === 'website') {
       if (!mergedLead.project_type) {
         return {
           reply:
-            "I'd be happy to help with your website! What type of website do you need (for example, a business site, e-commerce store, portfolio, or landing page), and what is its main purpose?",
+            'Absolutely! We develop modern, professional, and responsive websites for businesses, organizations, and individuals. Our website development pricing depends on the type of website, features, and your budget. Could you tell me what kind of website you want to build?',
           intent: 'website',
           customer_updates: customerUpdates,
           lead_updates: { ...leadUpdates, status: 'discovering' },
@@ -383,7 +584,7 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
       if (mergedLead.has_domain === null || mergedLead.has_domain === undefined) {
         return {
           reply:
-            'Thanks for sharing that! Do you already have a domain name, and are there any specific features you would like included (like online bookings, payments, or a contact form)?',
+            'Thanks for sharing that! Do you already have a domain name and hosting, and are there any specific features or pages you would like included?',
           intent: 'discovery',
           customer_updates: customerUpdates,
           lead_updates: { ...leadUpdates, status: 'discovering' },
@@ -413,12 +614,15 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
               provider: 'fallback'
             };
           }
-          // Treat any other follow-up reply to the timeline question as their timeline so we never loop
           mergedLead.timeline = /^(no|nope|not sure|flexible|none|anytime)[!.?\s]*$/i.test(lower)
             ? 'Flexible / TBD'
             : text.slice(0, 120);
           leadUpdates.timeline = mergedLead.timeline;
-          const summary = buildRequirementsSummary(mergedLead, { ...customer, ...customerUpdates });
+          const summary = buildRequirementsSummary(
+            mergedLead,
+            { ...customer, ...customerUpdates },
+            knowledgeBase
+          );
           return {
             reply: `Thanks for sharing those details! Here's a quick summary of your project so far:\n\n${summary}\n\nWould you like me to connect you with the developer so they can follow up with next steps and a quotation?`,
             intent: 'discovery',
@@ -444,56 +648,59 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
           provider: 'fallback'
         };
       }
-    } else {
-      // AI / Software / Automation discovery
-      if (!mergedLead.business_problem) {
-        return {
-          reply:
-            "That sounds like a great project! What business problem are you trying to solve, and what would you like the system to accomplish?",
-          intent: cat,
-          customer_updates: customerUpdates,
-          lead_updates: { ...leadUpdates, status: 'discovering' },
-          needs_handover: false,
-          handover_reason: null,
-          show_service_list: false,
-          conversation_summary: `${cat} enquiry started.`,
-          provider: 'fallback'
-        };
-      }
-      if (!mergedLead.existing_software && mergedLead.features.length === 0) {
-        return {
-          reply:
-            'Thanks! Do you currently use any software or tools for this, and what key features would be most helpful?',
-          intent: 'discovery',
-          customer_updates: customerUpdates,
-          lead_updates: { ...leadUpdates, status: 'discovering' },
-          needs_handover: false,
-          handover_reason: null,
-          show_service_list: false,
-          conversation_summary: `Gathering software stack and features for ${cat}.`,
-          provider: 'fallback'
-        };
-      }
-      if (!mergedLead.timeline) {
-        return {
-          reply: 'Makes sense! What is your expected timeline for getting this up and running?',
-          intent: 'discovery',
-          customer_updates: customerUpdates,
-          lead_updates: { ...leadUpdates, status: 'discovering' },
-          needs_handover: false,
-          handover_reason: null,
-          show_service_list: false,
-          conversation_summary: `Gathering timeline for ${cat} project.`,
-          provider: 'fallback'
-        };
-      }
+    }
+
+    // Software / AI / General IT discovery
+    if (!mergedLead.business_problem) {
+      return {
+        reply:
+          cat === 'general_it'
+            ? GENERAL_IT_FALLBACK
+            : 'That sounds like a great project! What business problem are you trying to solve, and what main features would you like the system to have?',
+        intent: cat,
+        customer_updates: customerUpdates,
+        lead_updates: { ...leadUpdates, status: 'discovering' },
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: `${cat} enquiry started.`,
+        provider: 'fallback'
+      };
+    }
+    if (!mergedLead.existing_software && mergedLead.features.length === 0) {
+      return {
+        reply:
+          'Thanks! Do you currently use any software or tools for this, and what key features would be most helpful?',
+        intent: 'discovery',
+        customer_updates: customerUpdates,
+        lead_updates: { ...leadUpdates, status: 'discovering' },
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: `Gathering software stack and features for ${cat}.`,
+        provider: 'fallback'
+      };
+    }
+    if (!mergedLead.timeline) {
+      return {
+        reply: 'Makes sense! What is your expected timeline for getting this up and running?',
+        intent: 'discovery',
+        customer_updates: customerUpdates,
+        lead_updates: { ...leadUpdates, status: 'discovering' },
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: `Gathering timeline for ${cat} project.`,
+        provider: 'fallback'
+      };
     }
   }
 
-  // 8. Polite thank-you / acknowledgement
+  // 10. Polite thank-you / acknowledgement
   if (/^(thanks|thank you|thx|appreciate it|ok thanks|okay thanks)[!.?]*$/i.test(lower)) {
     return {
-      reply: "You're very welcome! Let me know anytime if you'd like to discuss a project or speak with the developer.",
+      reply:
+        "You're very welcome! Let me know anytime if you'd like to discuss a project or speak with the developer.",
       intent: 'general',
       customer_updates: customerUpdates,
       lead_updates: {},
@@ -505,7 +712,7 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
     };
   }
 
-  // 9. Unclear / unrecognized message (Section 10 exact copy)
+  // 11. Unclear / unrecognized message
   return {
     reply: FALLBACK_CONFUSED_MESSAGE,
     intent: 'unknown',
@@ -522,5 +729,6 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
 module.exports = {
   generateFallbackResponse,
   extractInlineDetails,
-  buildRequirementsSummary
+  buildRequirementsSummary,
+  parseChatbotPricingFromKB
 };

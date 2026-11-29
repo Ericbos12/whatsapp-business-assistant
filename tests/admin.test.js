@@ -128,7 +128,8 @@ test('SQL migration runner and PostgresStore execute parameterized SQL queries c
   assert.deepEqual(applied, [
     '001_initial_schema.sql',
     '002_seed_knowledge_base.sql',
-    '003_baileys_auth_state.sql'
+    '003_baileys_auth_state.sql',
+    '004_updated_business_knowledge.sql'
   ]);
 
   const pgStore = new PostgresStore(fakePool);

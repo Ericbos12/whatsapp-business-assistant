@@ -186,3 +186,57 @@ test('Handles negative domain reply, short Yes, and natural dates like "By 10th 
     await ctx.close();
   }
 });
+
+test('Quotes WhatsApp chatbot pricing dynamically from KB, explains monthly fee, handles general IT & payments safely', async () => {
+  const ctx = await startTestServer({
+    env: { DEVELOPER_WHATSAPP_NUMBER: '233200572859' }
+  });
+  try {
+    // 1. WhatsApp chatbot pricing (GHS 500 one-time + GHS 100/mo = GHS 600 first month)
+    const priceRes = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'kb-1', from: '233209222222', name: 'Yaw', body: 'How much does a WhatsApp chatbot cost?' })
+    );
+    const priceText = priceRes.json.results[0].replies.join('\n');
+    assert.match(priceText, /GHS 500/);
+    assert.match(priceText, /GHS 100/);
+    assert.match(priceText, /GHS 600/);
+
+    // 2. Why is there a monthly payment?
+    const whyRes = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'kb-2', from: '233209222222', name: 'Yaw', body: 'Why is there a monthly payment?' })
+    );
+    assert.match(whyRes.json.results[0].replies[0], /hosting and continued operation/i);
+
+    // 3. Updating KB pricing via Admin API immediately updates quoted pricing (no hardcoded prices!)
+    await fetch(`${ctx.baseUrl}/api/admin/knowledge/pricing-whatsapp-chatbot`, {
+      method: 'PUT',
+      headers: { 'X-Admin-Key': 'test_admin_key_123', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: 'pricing',
+        title: 'WhatsApp Chatbot Pricing',
+        content: 'Initial Development Fee: GHS 700. Monthly Hosting & Maintenance Fee: GHS 150. First Month Total: GHS 850.',
+        is_active: true
+      })
+    });
+    const updatedPriceRes = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'kb-3', from: '233209222222', name: 'Yaw', body: 'Can you confirm the WhatsApp chatbot price again?' })
+    );
+    assert.match(updatedPriceRes.json.results[0].replies[0], /GHS 700/);
+    assert.match(updatedPriceRes.json.results[0].replies[0], /GHS 150/);
+
+    // 4. General IT enquiry never rejected
+    const itRes = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'kb-4', from: '233209333333', name: 'Esi', body: 'Do you provide IT support?' })
+    );
+    assert.match(itRes.json.results[0].replies.join('\n'), /various IT-related solutions/i);
+
+    // 5. Payment request never invents MoMo/bank accounts and triggers developer handover
+    const payRes = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'kb-5', from: '233209333333', name: 'Esi', body: 'How do I make payment?' })
+    );
+    assert.equal(payRes.json.results[0].handover.notificationConfirmed, true);
+    assert.match(payRes.json.results[0].handover.customerReply, /official payment instructions/i);
+  } finally {
+    await ctx.close();
+  }
+});
