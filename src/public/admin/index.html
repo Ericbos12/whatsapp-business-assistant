@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WhatsApp Business Assistant — Admin Portal</title>
+  <link rel="stylesheet" href="/admin/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <div>
+        <h1>WhatsApp Business Assistant</h1>
+        <p class="subtitle">Developer Operations & Lead Management</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <label class="auth-box">
+        <span>Admin Key</span>
+        <input id="adminKeyInput" type="password" placeholder="Enter ADMIN_API_KEY" />
+        <button id="saveKeyBtn" class="btn btn-primary">Connect</button>
+      </label>
+      <button id="globalPauseBtn" class="btn btn-warning">Pause All AI</button>
+      <button id="refreshBtn" class="btn">Refresh</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="stats-grid" id="statsGrid">
+      <div class="stat-card"><span class="stat-label">Customers</span><strong id="statCustomers">0</strong></div>
+      <div class="stat-card"><span class="stat-label">Conversations</span><strong id="statConversations">0</strong></div>
+      <div class="stat-card alert"><span class="stat-label">Needs Human</span><strong id="statNeedsHuman">0</strong></div>
+      <div class="stat-card"><span class="stat-label">Project Leads</span><strong id="statLeads">0</strong></div>
+      <div class="stat-card"><span class="stat-label">Messages</span><strong id="statMessages">0</strong></div>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="conversations">Conversations</button>
+      <button class="tab" data-tab="leads">Leads & Enquiries</button>
+      <button class="tab" data-tab="knowledge">Services & Knowledge Base</button>
+      <button class="tab" data-tab="whatsapp">WhatsApp Link</button>
+    </nav>
+
+    <div id="statusBanner" class="banner hidden"></div>
+
+    <!-- CONVERSATIONS TAB -->
+    <section id="tab-conversations" class="panel grid-2">
+      <div class="card">
+        <div class="card-header">
+          <h2>Customer Conversations</h2>
+          <label class="checkbox-label">
+            <input type="checkbox" id="filterNeedsHuman" /> Needs Human Only
+          </label>
+        </div>
+        <div id="conversationList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 id="activeConvTitle">Select a conversation</h2>
+            <p id="activeConvMeta" class="muted"></p>
+          </div>
+          <div class="inline-actions" id="convControls" style="display:none">
+            <button id="togglePauseBtn" class="btn btn-sm">Pause AI</button>
+            <button id="deleteCustomerBtn" class="btn btn-sm btn-danger">Delete Data</button>
+          </div>
+        </div>
+        <div id="activeConvSummary" class="summary-box hidden"></div>
+        <div id="messageThread" class="thread"></div>
+        <form id="manualReplyForm" class="reply-form hidden">
+          <input id="manualReplyInput" type="text" placeholder="Type a manual reply as the developer (pauses AI for this chat)..." required />
+          <button type="submit" class="btn btn-primary">Send Reply</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- LEADS TAB -->
+    <section id="tab-leads" class="panel hidden">
+      <div class="card">
+        <div class="card-header">
+          <h2>Collected Project Enquiries & Leads</h2>
+          <button id="exportCsvBtn" class="btn">Download CSV</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Service / Type</th>
+                <th>Requirements Summary</th>
+                <th>Timeline & Budget</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="leadsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- KNOWLEDGE BASE TAB -->
+    <section id="tab-knowledge" class="panel grid-2 hidden">
+      <div class="card">
+        <div class="card-header">
+          <h2>Approved Business Knowledge Base</h2>
+        </div>
+        <div id="knowledgeList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Add / Update Knowledge Item</h2>
+        </div>
+        <form id="kbForm" class="stack-form">
+          <label>Slug (unique ID)
+            <input id="kbSlug" type="text" placeholder="e.g. service-mobile-apps" required />
+          </label>
+          <label>Category
+            <select id="kbCategory">
+              <option value="service">Service</option>
+              <option value="pricing">Pricing</option>
+              <option value="faq">FAQ</option>
+              <option value="policy">Policy</option>
+              <option value="business_info">Business Info</option>
+            </select>
+          </label>
+          <label>Title
+            <input id="kbTitle" type="text" placeholder="Service or topic title" required />
+          </label>
+          <label>Approved Content
+            <textarea id="kbContent" rows="6" placeholder="Clear, business-friendly description the AI is allowed to share..." required></textarea>
+          </label>
+          <label class="checkbox-label">
+            <input id="kbActive" type="checkbox" checked /> Active (visible to AI)
+          </label>
+          <div class="inline-actions">
+            <button type="submit" class="btn btn-primary">Save Item</button>
+            <button type="button" id="kbResetBtn" class="btn">Clear Form</button>
+          </div>
+        </form>
+      </div>
+    </section>
+    <!-- WHATSAPP LINK TAB -->
+    <section id="tab-whatsapp" class="panel hidden">
+      <div class="card">
+        <div class="card-header">
+          <h2>WhatsApp Connection (24/7 Cloud Linking)</h2>
+          <span id="waStatusBadge" class="badge">Checking...</span>
+        </div>
+        <p id="waStorageInfo" class="muted">Session storage: checking...</p>
+        <div id="waPairingDisplay" class="summary-box hidden"></div>
+        <form id="waPairForm" class="reply-form">
+          <input id="waPhoneInput" type="text" placeholder="WhatsApp number with country code (e.g. 233200572859)" />
+          <button type="submit" class="btn btn-primary">Get Fresh Pairing Code</button>
+          <button type="button" id="waResetBtn" class="btn btn-danger">Reset Session</button>
+        </form>
+        <p class="muted">On your phone: WhatsApp → Linked Devices → Link a Device → Link with phone number instead.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="/admin/app.js"></script>
+</body>
+</html>

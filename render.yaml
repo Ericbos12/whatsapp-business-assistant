@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: whatsapp-business-assistant
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STORAGE_MODE
+        value: postgres
+      - key: WHATSAPP_PROVIDER
+        value: baileys
+      - key: AI_PROVIDER
+        value: gemini
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DEVELOPER_WHATSAPP_NUMBER
+        value: "233200572859"
+      - key: PAIRING_PHONE_NUMBER
+        value: "233200572859"
+      - key: ADMIN_API_KEY
+        generateValue: true

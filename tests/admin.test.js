@@ -1,0 +1,138 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { runMigrations } = require('../src/db/migrate');
+const { PostgresStore } = require('../src/db/postgresStore');
+const { startTestServer, buildTextWebhook } = require('./helpers');
+
+test('Admin API enforces authentication and supports full management workflows', async () => {
+  const ctx = await startTestServer();
+  const authHeaders = {
+    'X-Admin-Key': 'test_admin_key_123',
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    // 1. Unauthorized blocked
+    const unauth = await fetch(`${ctx.baseUrl}/api/admin/overview`);
+    assert.equal(unauth.status, 401);
+
+    // Seed a conversation & lead
+    await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'adm-1',
+        from: '233208000008',
+        name: 'Michael',
+        body: 'I need a school management system'
+      })
+    );
+
+    // 2. Overview & conversations list
+    const overviewRes = await fetch(`${ctx.baseUrl}/api/admin/overview`, { headers: authHeaders });
+    assert.equal(overviewRes.status, 200);
+    const overview = await overviewRes.json();
+    assert.equal(overview.stats.totalCustomers, 1);
+    assert.equal(overview.stats.totalLeads, 1);
+
+    const convsRes = await fetch(`${ctx.baseUrl}/api/admin/conversations`, { headers: authHeaders });
+    const { conversations } = await convsRes.json();
+    assert.equal(conversations.length, 1);
+    const convId = conversations[0].id;
+    const customerId = conversations[0].customer_id;
+
+    // 3. Manual developer reply sends via WhatsApp and pauses automation
+    const replyRes = await fetch(`${ctx.baseUrl}/api/admin/conversations/${convId}/reply`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ text: 'Hi Michael, this is Eric. Happy to discuss your school system!' })
+    });
+    assert.equal(replyRes.status, 201);
+    const replyBody = await replyRes.json();
+    assert.equal(replyBody.message.sender_type, 'human_admin');
+
+    const convDetail = await (
+      await fetch(`${ctx.baseUrl}/api/admin/conversations/${convId}`, { headers: authHeaders })
+    ).json();
+    assert.equal(convDetail.conversation.automation_paused, true);
+
+    // 4. Resume automation
+    const resumeRes = await fetch(`${ctx.baseUrl}/api/admin/conversations/${convId}/resume`, {
+      method: 'POST',
+      headers: authHeaders
+    });
+    assert.equal(resumeRes.status, 200);
+    assert.equal((await resumeRes.json()).conversation.automation_paused, false);
+
+    // 5. Update approved knowledge base
+    const kbRes = await fetch(`${ctx.baseUrl}/api/admin/knowledge/service-mobile-apps`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        category: 'service',
+        title: 'Mobile App Consultation',
+        content: 'We advise on cross-platform mobile and web application architecture.',
+        is_active: true
+      })
+    });
+    assert.equal(kbRes.status, 200);
+
+    // 6. Export leads CSV
+    const csvRes = await fetch(`${ctx.baseUrl}/api/admin/leads.csv`, { headers: authHeaders });
+    assert.equal(csvRes.status, 200);
+    const csvText = await csvRes.text();
+    assert.match(csvText, /Michael/);
+
+    // 7. Customer privacy deletion removes customer, conversation, messages & lead
+    const delRes = await fetch(`${ctx.baseUrl}/api/admin/customers/${customerId}`, {
+      method: 'DELETE',
+      headers: authHeaders
+    });
+    assert.equal(delRes.status, 200);
+
+    const afterOverview = await (
+      await fetch(`${ctx.baseUrl}/api/admin/overview`, { headers: authHeaders })
+    ).json();
+    assert.equal(afterOverview.stats.totalCustomers, 0);
+    assert.equal(afterOverview.stats.totalLeads, 0);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('SQL migration runner and PostgresStore execute parameterized SQL queries cleanly', async () => {
+  const executed = [];
+  const fakeClient = {
+    async query(sql, params) {
+      executed.push({ sql: sql.trim().slice(0, 60), params });
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const fakePool = {
+    async query(sql, params) {
+      executed.push({ sql: sql.trim().slice(0, 60), params });
+      if (sql.includes('SELECT filename FROM schema_migrations')) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('RETURNING wa_message_id')) {
+        return { rows: [{ wa_message_id: params[0] }], rowCount: 1 };
+      }
+      return { rows: [{ count: 0 }], rowCount: 1 };
+    },
+    async connect() {
+      return fakeClient;
+    },
+    async end() {}
+  };
+
+  const applied = await runMigrations(fakePool);
+  assert.deepEqual(applied, [
+    '001_initial_schema.sql',
+    '002_seed_knowledge_base.sql',
+    '003_baileys_auth_state.sql'
+  ]);
+
+  const pgStore = new PostgresStore(fakePool);
+  const claimed = await pgStore.claimWebhookMessageId('wamid.pg.1');
+  assert.equal(claimed, true);
+  assert.ok(executed.some((q) => q.sql.includes('INSERT INTO processed_webhooks')));
+});

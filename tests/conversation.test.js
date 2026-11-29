@@ -1,0 +1,157 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  WELCOME_MESSAGE,
+  FALLBACK_CONFUSED_MESSAGE
+} = require('../src/config/constants');
+const { AIService } = require('../src/modules/ai/aiService');
+const { startTestServer, buildTextWebhook } = require('./helpers');
+
+test('Sends exact welcome message once and never repeats mid-conversation', async () => {
+  const ctx = await startTestServer();
+  try {
+    const r1 = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'm1', from: '233201000001', name: 'Sarah', body: 'Hi' })
+    );
+    assert.equal(r1.status, 200);
+    assert.equal(r1.json.results[0].replies[0], WELCOME_MESSAGE);
+
+    // Follow-up greeting must NOT resend the long welcome message
+    const r2 = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'm2', from: '233201000001', name: 'Sarah', body: 'How are you?' })
+    );
+    assert.equal(r2.status, 200);
+    assert.notEqual(r2.json.results[0].replies[0], WELCOME_MESSAGE);
+    assert.match(r2.json.results[0].replies[0], /doing well/i);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Honesty on AI identity, pricing deferral, and progressive multi-turn website discovery', async () => {
+  const ctx = await startTestServer();
+  try {
+    // Turn 1: Ask if human
+    const t1 = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'd1', from: '233202000002', name: 'David', body: 'Are you a human?' })
+    );
+    const reply1 = t1.json.results[0].replies.join('\n');
+    assert.match(reply1, /AI-powered virtual assistant/i);
+
+    // Turn 2: Ask pricing with typo
+    const t2 = await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'd2',
+        from: '233202000002',
+        name: 'David',
+        body: 'How much do you charge for a websit for my clinic?'
+      })
+    );
+    const reply2 = t2.json.results[0].replies[0];
+    assert.match(reply2, /requirements|complexity|quotation/i);
+    assert.doesNotMatch(reply2, /\$\d+/); // Never invents a price
+
+    // Turn 3: Share purpose + domain
+    const t3 = await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'd3',
+        from: '233202000002',
+        name: 'David',
+        body: 'I want patients to book appointments online and I already have a domain name'
+      })
+    );
+    assert.equal(t3.status, 200);
+
+    // Turn 4: Share timeline & optional budget -> triggers project summary
+    const t4 = await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'd4',
+        from: '233202000002',
+        name: 'David',
+        body: 'We want it completed in 3 weeks and our budget is around $1200'
+      })
+    );
+    const summaryReply = t4.json.results[0].replies[0];
+    assert.match(summaryReply, /summary of your project/i);
+    assert.match(summaryReply, /developer/i);
+
+    // Verify structured lead persisted in storage
+    const leads = await ctx.db.listLeads();
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].service_category, 'website');
+    assert.equal(leads[0].has_domain, true);
+    assert.equal(leads[0].timeline, '3 weeks');
+    assert.match(leads[0].budget, /1200/);
+    assert.equal(leads[0].status, 'qualified');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Isolates conversation context across different WhatsApp users and handles unclear input', async () => {
+  const ctx = await startTestServer();
+  try {
+    await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'u1-1',
+        from: '233203000003',
+        name: 'User One',
+        body: 'I need an e-commerce website'
+      })
+    );
+
+    await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'u2-1',
+        from: '233204000004',
+        name: 'User Two',
+        body: 'Hi'
+      })
+    );
+
+    const unclear = await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'u2-2',
+        from: '233204000004',
+        name: 'User Two',
+        body: 'xzqplm???'
+      })
+    );
+    assert.equal(unclear.json.results[0].replies[0], FALLBACK_CONFUSED_MESSAGE);
+
+    const convs = await ctx.db.listConversations();
+    assert.equal(convs.length, 2);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Recovers gracefully if external LLM provider fails', async () => {
+  const failingAi = new AIService({
+    providers: {
+      openai: async () => {
+        throw new Error('Upstream OpenAI 503');
+      }
+    }
+  });
+
+  const ctx = await startTestServer({
+    aiService: failingAi,
+    env: { AI_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-test-simulated' }
+  });
+
+  try {
+    const res = await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'fail-1',
+        from: '233205000005',
+        name: 'Grace',
+        body: 'Do you build AI chatbots?'
+      })
+    );
+    assert.equal(res.status, 200);
+    assert.match(res.json.results[0].replies.join('\n'), /AI chatbots/i);
+  } finally {
+    await ctx.close();
+  }
+});

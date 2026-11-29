@@ -1,0 +1,27 @@
+{
+  "name": "whatsapp-business-assistant",
+  "version": "2.0.0",
+  "description": "Production-minded AI-Powered WhatsApp Business Assistant for a software engineer and AI solutions developer (Express.js, Official WhatsApp Cloud API, OpenAI/Gemini, PostgreSQL, Admin Portal).",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "migrate": "node scripts/migrate.js",
+    "cleanup:retention": "node scripts/retention-cleanup.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc13",
+    "axios": "^1.14.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "nodemailer": "^6.10.0",
+    "pg": "^8.13.3",
+    "pino": "^10.1.0",
+    "qrcode-terminal": "^0.12.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
