@@ -55,7 +55,7 @@ function getEnv() {
 
     // Developer Handover & Notifications
     developerWhatsappNumber: String(process.env.DEVELOPER_WHATSAPP_NUMBER || '').replace(/\D/g, ''),
-    developerName: process.env.DEVELOPER_NAME || 'the developer',
+    developerName: process.env.DEVELOPER_NAME || 'Eric',
     notificationWebhookUrl: String(process.env.NOTIFICATION_WEBHOOK_URL || '').trim(),
     smtpHost: String(process.env.SMTP_HOST || '').trim(),
     smtpPort: toInt(process.env.SMTP_PORT, 587),

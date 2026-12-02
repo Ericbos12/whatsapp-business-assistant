@@ -83,7 +83,7 @@ test('BaileysWhatsAppClient integrates end-to-end with MessageProcessor and deve
   const db = new MemoryStore();
   const { services } = createApp({ db, whatsappClient: client });
 
-  // 1. First contact receives exact welcome message + formatted quick options
+  // 1. First contact receives screening welcome message (Business Purpose vs Something Else)
   const incoming1 = parseBaileysMessage({
     key: { remoteJid: '233241111111@s.whatsapp.net', fromMe: false, id: 'b-in-1' },
     pushName: 'Nana',
@@ -94,9 +94,19 @@ test('BaileysWhatsAppClient integrates end-to-end with MessageProcessor and deve
   assert.equal(sent.length, 1);
   assert.equal(sent[0].jid, '233241111111@s.whatsapp.net');
   assert.ok(sent[0].text.startsWith(WELCOME_MESSAGE));
-  assert.match(sent[0].text, /1\. WhatsApp Chatbot/);
+  assert.match(sent[0].text, /1\. Business Purpose/);
+  assert.match(sent[0].text, /2\. Something Else/);
 
-  // 2. Replying "3" triggers verified handover directly to developer over Baileys
+  // 2. Replying "1" confirms business purpose and shows quick service options
+  const incomingBiz = parseBaileysMessage({
+    key: { remoteJid: '233241111111@s.whatsapp.net', fromMe: false, id: 'b-in-1b' },
+    pushName: 'Nana',
+    message: { conversation: '1' }
+  });
+  await services.messageProcessor.processIncomingMessage(incomingBiz);
+  assert.match(sent[1].text, /1\. WhatsApp Chatbot/);
+
+  // 3. Replying "3" triggers verified handover directly to developer over Baileys
   const incoming2 = parseBaileysMessage({
     key: { remoteJid: '233241111111@s.whatsapp.net', fromMe: false, id: 'b-in-2' },
     pushName: 'Nana',

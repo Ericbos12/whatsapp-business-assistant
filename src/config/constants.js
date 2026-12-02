@@ -8,11 +8,21 @@ const WELCOME_MESSAGE = `Hello! 👋 Welcome!
 
 Thank you for reaching out.
 
-I'm the virtual assistant for a software engineer and IT solutions developer.
+I'm Eric's AI-powered virtual assistant. Are you messaging for *business purposes* (such as WhatsApp chatbots, websites, custom software, AI, or IT solutions), or is it for *something else*?
 
-I can help you explore our services (including WhatsApp chatbots, websites, custom software, AI, and general IT solutions), discuss your project ideas, share pricing where available, and connect you with the developer.
+If it's for something else, just let me know and Eric will reach out to you shortly.`;
+
+const BUSINESS_CONFIRMED_MESSAGE = `Great! I'd be happy to help you with your business or IT needs.
+
+I can help you explore our services (WhatsApp chatbots, websites, custom software, AI, and general IT solutions), share pricing where available, discuss your project ideas, and connect you with Eric.
 
 What would you like help with today?`;
+
+const PERSONAL_HANDOVER_MESSAGE =
+  'No problem at all! Thank you for letting me know. Eric will reach out to you shortly. 😊';
+
+const PURPOSE_CLARIFICATION_MESSAGE =
+  "Just to be sure—are you reaching out for *business purposes* (such as a WhatsApp chatbot, website, software, AI, or IT project), or is it for *something else*? Reply *1* for Business or *2* for Something else, and if it's something else Eric will reach out to you shortly.";
 
 const FALLBACK_CONFUSED_MESSAGE =
   "I'm sorry, I didn't quite understand that. Could you explain what you mean? I'm happy to help.";
@@ -137,6 +147,11 @@ const DEFAULT_KNOWLEDGE_BASE = [
   }
 ];
 
+const PURPOSE_SCREENING_BUTTONS = [
+  { id: 'purpose_business', title: 'Business Purpose' },
+  { id: 'purpose_personal', title: 'Something Else' }
+];
+
 const QUICK_SERVICE_BUTTONS = [
   { id: 'svc_chatbot', title: 'WhatsApp Chatbot' },
   { id: 'svc_website', title: 'Website Development' },
@@ -183,11 +198,15 @@ const SERVICE_LIST_SECTIONS = [
 
 module.exports = {
   WELCOME_MESSAGE,
+  BUSINESS_CONFIRMED_MESSAGE,
+  PERSONAL_HANDOVER_MESSAGE,
+  PURPOSE_CLARIFICATION_MESSAGE,
   FALLBACK_CONFUSED_MESSAGE,
   FALLBACK_ERROR_MESSAGE,
   AI_IDENTITY_DISCLOSURE,
   GENERAL_IT_FALLBACK,
   DEFAULT_KNOWLEDGE_BASE,
+  PURPOSE_SCREENING_BUTTONS,
   QUICK_SERVICE_BUTTONS,
   SERVICE_LIST_SECTIONS
 };

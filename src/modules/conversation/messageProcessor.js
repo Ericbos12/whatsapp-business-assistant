@@ -1,6 +1,9 @@
 const {
   WELCOME_MESSAGE,
+  BUSINESS_CONFIRMED_MESSAGE,
+  PURPOSE_CLARIFICATION_MESSAGE,
   FALLBACK_ERROR_MESSAGE,
+  PURPOSE_SCREENING_BUTTONS,
   QUICK_SERVICE_BUTTONS,
   SERVICE_LIST_SECTIONS
 } = require('../../config/constants');
@@ -12,6 +15,53 @@ function isPureGreeting(text) {
   return /^(hi|hello|hey|good morning|good afternoon|good evening|greetings|start|yo|hola)[!.?\s]*$/i.test(
     String(text || '').trim()
   );
+}
+
+/**
+ * Classifies a contact's reply to the initial "business purpose vs. something else" screening prompt.
+ * Returns: 'personal' | 'business_only' | 'business_with_details' | 'unclear'
+ */
+function classifyPurposeReply(text, interactiveId = null) {
+  if (interactiveId === 'purpose_personal') return 'personal';
+  if (interactiveId === 'purpose_business') return 'business_only';
+
+  const trimmed = String(text || '').trim();
+  const lower = trimmed.toLowerCase();
+
+  if (trimmed === '2') return 'personal';
+  if (trimmed === '1') return 'business_only';
+
+  // Explicit personal / non-business / "something else" replies
+  if (
+    /^(no|nope|nah|else|other|personal|private|not business|not for business|something else)[!.?\s]*$/i.test(
+      lower
+    ) ||
+    /\b(something else|not\s+(for\s+)?business|not\s+a\s+business|non[- ]?business|personal\s+(matter|reason|issue|chat|thing|stuff)|it'?s\s+personal|just\s+(personal|checking|saying|greeting|want to talk|calling|texting)|family|friend|classmate|assignment|lecture|other\s+(matter|reason|purpose|thing)|want\s+eric|speak\s+(to|with)\s+eric|talk\s+(to|with)\s+eric|is\s+eric\s+(there|available|around|free))\b/i.test(
+      lower
+    )
+  ) {
+    return 'personal';
+  }
+
+  // Short pure business confirmation ("1", "Business", "Yes", "For business purposes")
+  if (
+    /^(yes|yeah|yep|yup|sure|business|for business|business purpose|business purposes|it'?s for business|yes\s*,?\s*(it'?s\s*)?(for\s*)?business(\s+purposes?)?|work|services?)[!.?\s]*$/i.test(
+      lower
+    )
+  ) {
+    return 'business_only';
+  }
+
+  // Business confirmation or direct business / IT enquiry with details included
+  if (
+    /\b(business|web\s?sit|webiste|wbsite|website|chat\s?bot|whatsapp|bot|software|web app|mobile app|\bai\b|artificial intelligence|automation|it support|it solution|tech support|project|price|pricing|cost|how much|quote|quotation|service|developer|human|payment|portfolio|e-?commerce|online store|school|attendance|inventory|booking|domain|are you (a )?(human|bot|ai))\b/i.test(
+      lower
+    )
+  ) {
+    return 'business_with_details';
+  }
+
+  return 'unclear';
 }
 
 class MessageProcessor {
@@ -40,7 +90,13 @@ class MessageProcessor {
 
     if (this.whatsappClient?.isConfigured()) {
       try {
-        if (interactiveMode === 'welcome_buttons') {
+        if (interactiveMode === 'purpose_screening') {
+          sendResult = await this.whatsappClient.sendInteractiveButtons(
+            to,
+            text,
+            PURPOSE_SCREENING_BUTTONS
+          );
+        } else if (interactiveMode === 'welcome_buttons') {
           sendResult = await this.whatsappClient.sendInteractiveButtons(
             to,
             text,
@@ -170,23 +226,122 @@ class MessageProcessor {
 
     const replies = [];
 
-    // 7. Handle first-contact welcome (exact Section 3 copy)
+    // 7. Handle first-contact welcome & business vs. personal screening
     if (sendWelcome) {
-      await this.db.updateConversation(conversation.id, {
-        welcome_sent_at: new Date().toISOString()
-      });
+      conversation =
+        (await this.db.updateConversation(conversation.id, {
+          welcome_sent_at: new Date().toISOString(),
+          purpose_status: 'pending'
+        })) || conversation;
 
       const welcomeOut = await this.dispatchOutbound({
         to: customer.phone,
         conversationId: conversation.id,
         text: WELCOME_MESSAGE,
-        interactiveMode: 'welcome_buttons'
+        interactiveMode: 'purpose_screening'
       });
       replies.push(welcomeOut.saved.content);
 
-      // If the user's opening message was just a simple greeting ("Hi"), stop after welcome
-      if (isPureGreeting(effectiveText)) {
-        return { duplicate: false, conversationId: conversation.id, replies };
+      // Always pause after initial screening prompt to confirm business vs. something else
+      return {
+        duplicate: false,
+        conversationId: conversation.id,
+        purposeStatus: 'pending',
+        replies
+      };
+    }
+
+    // 7b. Process reply to the business vs. "something else" screening question
+    if (conversation.purpose_status === 'pending' || conversation.purpose_status === 'reprompted') {
+      const classification = classifyPurposeReply(effectiveText, incoming.interactiveId);
+
+      if (classification === 'personal') {
+        const handover = await this.handoverService.triggerPersonalHandover({
+          customer,
+          conversation,
+          reason: `Non-business / personal message for Eric: "${effectiveText.slice(0, 200)}"`
+        });
+        const out = await this.dispatchOutbound({
+          to: customer.phone,
+          conversationId: conversation.id,
+          text: handover.customerReply
+        });
+        replies.push(out.saved.content);
+        return {
+          duplicate: false,
+          conversationId: conversation.id,
+          purposeStatus: 'personal',
+          handover,
+          replies
+        };
+      }
+
+      if (classification === 'business_only') {
+        conversation =
+          (await this.db.updateConversation(conversation.id, {
+            purpose_status: 'business'
+          })) || conversation;
+        const out = await this.dispatchOutbound({
+          to: customer.phone,
+          conversationId: conversation.id,
+          text: BUSINESS_CONFIRMED_MESSAGE,
+          interactiveMode: 'welcome_buttons'
+        });
+        replies.push(out.saved.content);
+        return {
+          duplicate: false,
+          conversationId: conversation.id,
+          purposeStatus: 'business',
+          replies
+        };
+      }
+
+      if (classification === 'business_with_details') {
+        conversation =
+          (await this.db.updateConversation(conversation.id, {
+            purpose_status: 'business'
+          })) || conversation;
+        // Fall through to immediately answer their business enquiry below
+      } else {
+        // Unclear reply during screening: clarify once, then default to personal handover for Eric
+        if (conversation.purpose_status === 'pending') {
+          conversation =
+            (await this.db.updateConversation(conversation.id, {
+              purpose_status: 'reprompted'
+            })) || conversation;
+          const out = await this.dispatchOutbound({
+            to: customer.phone,
+            conversationId: conversation.id,
+            text: PURPOSE_CLARIFICATION_MESSAGE,
+            interactiveMode: 'purpose_screening'
+          });
+          replies.push(out.saved.content);
+          return {
+            duplicate: false,
+            conversationId: conversation.id,
+            purposeStatus: 'reprompted',
+            replies
+          };
+        }
+
+        const handover = await this.handoverService.triggerPersonalHandover({
+          customer,
+          conversation,
+          reason: `Unconfirmed / non-business message routed to Eric: "${effectiveText.slice(0, 200)}"`
+        });
+        const out = await this.dispatchOutbound({
+          to: customer.phone,
+          conversationId: conversation.id,
+          text: handover.customerReply
+        });
+        replies.push(out.saved.content);
+        return {
+          duplicate: false,
+          conversationId: conversation.id,
+          purposeStatus: 'personal',
+          handover,
+          replies
+        };
       }
     }
 
@@ -299,12 +454,20 @@ class MessageProcessor {
 
       // If AI detected handover / customer confirmed developer contact, trigger verified handover
       if (aiResult.needs_handover || lu.developer_contact_approved === true) {
-        const handover = await this.handoverService.triggerHandover({
-          customer: updatedCustomer,
-          conversation,
-          lead: updatedLead,
-          reason: aiResult.handover_reason || 'Customer requested developer follow-up'
-        });
+        const handoverReason = aiResult.handover_reason || 'Customer requested developer follow-up';
+        const isPersonalSwitch = /\b(personal|non[- ]?business|something else)\b/i.test(handoverReason);
+        const handover = isPersonalSwitch
+          ? await this.handoverService.triggerPersonalHandover({
+              customer: updatedCustomer,
+              conversation,
+              reason: handoverReason
+            })
+          : await this.handoverService.triggerHandover({
+              customer: updatedCustomer,
+              conversation,
+              lead: updatedLead,
+              reason: handoverReason
+            });
         const out = await this.dispatchOutbound({
           to: updatedCustomer.phone,
           conversationId: conversation.id,
@@ -360,4 +523,4 @@ class MessageProcessor {
   }
 }
 
-module.exports = { MessageProcessor };
+module.exports = { MessageProcessor, classifyPurposeReply };

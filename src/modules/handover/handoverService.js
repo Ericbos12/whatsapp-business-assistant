@@ -1,4 +1,5 @@
 const { logger } = require('../../utils/logger');
+const { PERSONAL_HANDOVER_MESSAGE } = require('../../config/constants');
 
 const HANDOVER_PATTERNS = [
   /\b(speak|talk|chat|connect)\s+(to|with)\s+(the\s+)?(developer|human|person|engineer|owner|someone|agent|representative)\b/i,
@@ -98,6 +99,61 @@ class HandoverService {
       notificationConfirmed: notificationResult.confirmed,
       channel: notificationResult.channel,
       error: notificationResult.error
+    };
+  }
+
+  /**
+   * Handles non-business / "something else" enquiries:
+   *  1. Marks conversation as personal + needs_human + pauses automated replies
+   *     so personal contacts aren't interrupted by business AI replies.
+   *  2. Notifies Eric (best effort) and logs a handover event without creating a business lead.
+   *  3. Replies warmly that Eric will reach out shortly.
+   */
+  async triggerPersonalHandover({ customer, conversation, reason }) {
+    const cleanReason =
+      reason || 'Non-business / personal message — sender asked to reach Eric directly';
+
+    const notificationResult = await this.notificationService.notifyDeveloper({
+      customer,
+      conversation,
+      lead: null,
+      reason: cleanReason
+    });
+
+    await this.db.createHandoverEvent({
+      conversationId: conversation.id,
+      customerId: customer.id,
+      reason: cleanReason,
+      notificationChannel: notificationResult.channel,
+      notificationConfirmed: notificationResult.confirmed,
+      notificationError: notificationResult.error
+    });
+
+    await this.db.updateConversation(conversation.id, {
+      status: 'needs_human',
+      purpose_status: 'personal',
+      automation_paused: true,
+      handover_requested: true,
+      handover_reason: cleanReason,
+      handover_notified: notificationResult.confirmed,
+      handover_notified_at: notificationResult.confirmed ? new Date().toISOString() : null
+    });
+
+    logger.info(
+      {
+        conversationId: conversation.id,
+        confirmed: notificationResult.confirmed,
+        channel: notificationResult.channel
+      },
+      'Processed non-business personal handover to Eric'
+    );
+
+    return {
+      customerReply: PERSONAL_HANDOVER_MESSAGE,
+      notificationConfirmed: notificationResult.confirmed,
+      channel: notificationResult.channel,
+      error: notificationResult.error,
+      personal: true
     };
   }
 }

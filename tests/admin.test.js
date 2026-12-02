@@ -16,13 +16,21 @@ test('Admin API enforces authentication and supports full management workflows',
     const unauth = await fetch(`${ctx.baseUrl}/api/admin/overview`);
     assert.equal(unauth.status, 401);
 
-    // Seed a conversation & lead
+    // Seed a conversation & lead (initial screening + business enquiry)
+    await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'adm-0',
+        from: '233208000008',
+        name: 'Michael',
+        body: 'Hi'
+      })
+    );
     await ctx.postSignedWebhook(
       buildTextWebhook({
         id: 'adm-1',
         from: '233208000008',
         name: 'Michael',
-        body: 'I need a school management system'
+        body: 'Business - I need a school management system'
       })
     );
 
@@ -129,7 +137,8 @@ test('SQL migration runner and PostgresStore execute parameterized SQL queries c
     '001_initial_schema.sql',
     '002_seed_knowledge_base.sql',
     '003_baileys_auth_state.sql',
-    '004_updated_business_knowledge.sql'
+    '004_updated_business_knowledge.sql',
+    '005_conversation_purpose_screening.sql'
   ]);
 
   const pgStore = new PostgresStore(fakePool);

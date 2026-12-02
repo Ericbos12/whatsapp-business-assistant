@@ -2,12 +2,68 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   WELCOME_MESSAGE,
+  BUSINESS_CONFIRMED_MESSAGE,
+  PERSONAL_HANDOVER_MESSAGE,
+  PURPOSE_CLARIFICATION_MESSAGE,
   FALLBACK_CONFUSED_MESSAGE
 } = require('../src/config/constants');
 const { AIService } = require('../src/modules/ai/aiService');
 const { startTestServer, buildTextWebhook } = require('./helpers');
 
-test('Sends exact welcome message once and never repeats mid-conversation', async () => {
+test('Screens every new contact for business purpose vs something else and hands off non-business to Eric', async () => {
+  const ctx = await startTestServer({
+    env: { DEVELOPER_WHATSAPP_NUMBER: '233200572859' }
+  });
+  try {
+    // 1. Personal contact texts casually -> asked if business purpose or something else
+    const p1 = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'ps-1', from: '233201000011', name: 'Kojo', body: 'Yo Eric where are you?' })
+    );
+    assert.equal(p1.status, 200);
+    assert.equal(p1.json.results[0].replies[0], WELCOME_MESSAGE);
+    assert.equal(p1.json.results[0].purposeStatus, 'pending');
+
+    // 2. Contact replies "Something else" -> told Eric will reach out shortly, bot pauses, no fake lead created
+    const p2 = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'ps-2', from: '233201000011', name: 'Kojo', body: 'Something else, just personal' })
+    );
+    assert.equal(p2.status, 200);
+    assert.equal(p2.json.results[0].replies[0], PERSONAL_HANDOVER_MESSAGE);
+    assert.equal(p2.json.results[0].purposeStatus, 'personal');
+    assert.equal(p2.json.results[0].handover.notificationConfirmed, true);
+
+    // Follow-up personal message stays paused (no bot interruption)
+    const p3 = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'ps-3', from: '233201000011', name: 'Kojo', body: 'Call me when free' })
+    );
+    assert.equal(p3.json.results[0].paused, true);
+    assert.equal(p3.json.results[0].replies.length, 0);
+
+    // No business lead created for personal chat
+    const leads = await ctx.db.listLeads();
+    assert.equal(leads.length, 0);
+
+    // 3. Unclear screening reply clarifies once, then routes to Eric on second non-business reply
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'ps-u1', from: '233201000012', name: 'Yaw', body: 'Hey' })
+    );
+    const u2 = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'ps-u2', from: '233201000012', name: 'Yaw', body: 'Are you at home?' })
+    );
+    assert.equal(u2.json.results[0].replies[0], PURPOSE_CLARIFICATION_MESSAGE);
+    assert.equal(u2.json.results[0].purposeStatus, 'reprompted');
+
+    const u3 = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'ps-u3', from: '233201000012', name: 'Yaw', body: 'Come outside' })
+    );
+    assert.equal(u3.json.results[0].replies[0], PERSONAL_HANDOVER_MESSAGE);
+    assert.equal(u3.json.results[0].purposeStatus, 'personal');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Sends screening welcome once, confirms business purpose, and never repeats mid-conversation', async () => {
   const ctx = await startTestServer();
   try {
     const r1 = await ctx.postSignedWebhook(
@@ -15,6 +71,13 @@ test('Sends exact welcome message once and never repeats mid-conversation', asyn
     );
     assert.equal(r1.status, 200);
     assert.equal(r1.json.results[0].replies[0], WELCOME_MESSAGE);
+
+    // Confirm business purpose
+    const rBiz = await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'm1b', from: '233201000001', name: 'Sarah', body: 'Business' })
+    );
+    assert.equal(rBiz.status, 200);
+    assert.equal(rBiz.json.results[0].replies[0], BUSINESS_CONFIRMED_MESSAGE);
 
     // Follow-up greeting must NOT resend the long welcome message
     const r2 = await ctx.postSignedWebhook(
@@ -31,7 +94,11 @@ test('Sends exact welcome message once and never repeats mid-conversation', asyn
 test('Honesty on AI identity, pricing deferral, and progressive multi-turn website discovery', async () => {
   const ctx = await startTestServer();
   try {
-    // Turn 1: Ask if human
+    // Screening first
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'd0', from: '233202000002', name: 'David', body: 'Hello' })
+    );
+    // Turn 1: Ask if human (auto-confirms business)
     const t1 = await ctx.postSignedWebhook(
       buildTextWebhook({ id: 'd1', from: '233202000002', name: 'David', body: 'Are you a human?' })
     );
@@ -109,6 +176,15 @@ test('Isolates conversation context across different WhatsApp users and handles 
       })
     );
 
+    await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'u2-1b',
+        from: '233204000004',
+        name: 'User Two',
+        body: '1'
+      })
+    );
+
     const unclear = await ctx.postSignedWebhook(
       buildTextWebhook({
         id: 'u2-2',
@@ -141,6 +217,14 @@ test('Recovers gracefully if external LLM provider fails', async () => {
   });
 
   try {
+    await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'fail-0',
+        from: '233205000005',
+        name: 'Grace',
+        body: 'Hi'
+      })
+    );
     const res = await ctx.postSignedWebhook(
       buildTextWebhook({
         id: 'fail-1',
@@ -159,6 +243,9 @@ test('Recovers gracefully if external LLM provider fails', async () => {
 test('Handles negative domain reply, short Yes, and natural dates like "By 10th December" without looping', async () => {
   const ctx = await startTestServer();
   try {
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'nd-0', from: '233209111111', name: 'Eric', body: 'Hello' })
+    );
     await ctx.postSignedWebhook(
       buildTextWebhook({ id: 'nd-1', from: '233209111111', name: 'Eric', body: 'I need a personal portfolio website' })
     );
@@ -193,6 +280,9 @@ test('Quotes WhatsApp chatbot pricing dynamically from KB, explains monthly fee,
   });
   try {
     // 1. WhatsApp chatbot pricing (GHS 500 one-time + GHS 100/mo = GHS 600 first month)
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'kb-0', from: '233209222222', name: 'Yaw', body: 'Hi' })
+    );
     const priceRes = await ctx.postSignedWebhook(
       buildTextWebhook({ id: 'kb-1', from: '233209222222', name: 'Yaw', body: 'How much does a WhatsApp chatbot cost?' })
     );
@@ -225,6 +315,9 @@ test('Quotes WhatsApp chatbot pricing dynamically from KB, explains monthly fee,
     assert.match(updatedPriceRes.json.results[0].replies[0], /GHS 150/);
 
     // 4. General IT enquiry never rejected
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'kb-4a', from: '233209333333', name: 'Esi', body: 'Hello' })
+    );
     const itRes = await ctx.postSignedWebhook(
       buildTextWebhook({ id: 'kb-4', from: '233209333333', name: 'Esi', body: 'Do you provide IT support?' })
     );

@@ -8,6 +8,15 @@ test('Human handover confirms notification ONLY when developer channel succeeds 
   });
 
   try {
+    await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'ho-0',
+        from: '233206000006',
+        name: 'Kwame',
+        body: 'Hi'
+      })
+    );
+
     const res = await ctx.postSignedWebhook(
       buildTextWebhook({
         id: 'ho-1',
@@ -51,6 +60,15 @@ test('Human handover never falsely claims developer was notified if no notificat
   const ctx = await startTestServer();
 
   try {
+    await ctx.postSignedWebhook(
+      buildTextWebhook({
+        id: 'ho-fail-0',
+        from: '233207000007',
+        name: 'Abena',
+        body: 'Hello'
+      })
+    );
+
     const res = await ctx.postSignedWebhook(
       buildTextWebhook({
         id: 'ho-fail-1',

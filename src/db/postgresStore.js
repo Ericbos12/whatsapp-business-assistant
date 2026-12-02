@@ -149,6 +149,7 @@ class PostgresStore {
       'status',
       'automation_paused',
       'welcome_sent_at',
+      'purpose_status',
       'handover_requested',
       'handover_reason',
       'handover_notified',

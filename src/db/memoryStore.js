@@ -131,6 +131,7 @@ class MemoryStore {
       status: 'open',
       automation_paused: false,
       welcome_sent_at: null,
+      purpose_status: null,
       handover_requested: false,
       handover_reason: null,
       handover_notified: false,

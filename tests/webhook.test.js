@@ -63,6 +63,14 @@ test('POST /webhook handles audio transcription, document enquiries, and status 
 
   const ctx = await startTestServer({ mediaService: mockMediaService });
   try {
+    // Confirm business purpose first
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'wamid.voice.0', from: '233209998888', name: 'Kofi', body: 'Hi' })
+    );
+    await ctx.postSignedWebhook(
+      buildTextWebhook({ id: 'wamid.voice.0b', from: '233209998888', name: 'Kofi', body: 'Business' })
+    );
+
     const voicePayload = {
       object: 'whatsapp_business_account',
       entry: [
@@ -88,7 +96,7 @@ test('POST /webhook handles audio transcription, document enquiries, and status 
 
     const res = await ctx.postSignedWebhook(voicePayload);
     assert.equal(res.status, 200);
-    assert.ok(ctx.whatsappClient.sentMessages.length >= 2); // welcome + website discovery reply
+    assert.ok(ctx.whatsappClient.sentMessages.length >= 3); // screening + business welcome + website discovery reply
 
     // Verify outbound delivery status webhook updates stored message status
     const sentId = ctx.whatsappClient.sentMessages[0].waMessageId;
