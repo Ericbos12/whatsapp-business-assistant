@@ -29,7 +29,7 @@ function parseChatbotPricingFromKB(knowledgeBase = []) {
 
 function formatChatbotPricingReply(pricing) {
   if (!pricing.hasPricing) {
-    return 'Pricing depends on the chatbot features and requirements. Could you tell me a bit about your business so the developer can provide a clear quotation?';
+    return "Our WhatsApp chatbot pricing isn't fixed—it depends on your business needs, desired features, complexity, and hosting requirements. Could you tell me a bit about your business and what you'd like the chatbot to do so Eric can prepare a tailored quotation for you?";
   }
   const firstLine = pricing.firstMonth
     ? `So, you pay ${pricing.firstMonth} for the first month, which includes development and the first month's hosting. After that, you only pay ${pricing.monthlyFee} monthly for hosting.`
@@ -300,17 +300,19 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
   }
 
   // 3. Why is there a monthly payment?
-  if (/\b(why.*monthly|why.*every month|why.*recurring|what.*100.*for|what.*hosting fee|lifetime hosting)\b/i.test(lower)) {
-    const monthlyFee = chatbotPricing.monthlyFee || 'the monthly hosting fee';
+  if (/\b(why.*monthly|why.*every month|why.*recurring|what.*hosting fee|lifetime hosting)\b/i.test(lower)) {
+    const reply = chatbotPricing.hasPricing
+      ? `The ${chatbotPricing.monthlyFee} monthly payment covers the hosting and continued operation of your chatbot. It helps keep your automated assistant available 24/7 to serve your customers (the initial development fee covers setup and creation, not lifetime hosting).`
+      : 'Hosting and maintenance cover keeping your chatbot running reliably 24/7 in the cloud. Eric can share full hosting options and a tailored quotation based on your project needs.';
     return {
-      reply: `The ${monthlyFee} monthly payment covers the hosting and continued operation of your chatbot. It helps keep your automated assistant available 24/7 to serve your customers (the initial development fee covers setup and creation, not lifetime hosting).`,
+      reply,
       intent: 'pricing',
       customer_updates: {},
       lead_updates: {},
       needs_handover: false,
       handover_reason: null,
       show_service_list: false,
-      conversation_summary: lead?.summary || 'Explained monthly hosting and maintenance fee.',
+      conversation_summary: lead?.summary || 'Explained hosting and continued operation.',
       provider: 'fallback'
     };
   }
@@ -411,7 +413,7 @@ function generateFallbackResponse({ userMessage, historyMessages = [], customer 
 
     return {
       reply:
-        "Pricing depends on the project's requirements, complexity, and features (for standard WhatsApp chatbots, we have a set package—just ask if you'd like those details!). Could you tell me a little about what you want to build so we can provide accurate pricing or a tailored quotation?",
+        "Pricing depends on the project's requirements, complexity, and features. Could you tell me a little about what you want to build so Eric can provide a tailored quotation?",
       intent: 'pricing',
       customer_updates: customerUpdates,
       lead_updates: leadUpdates,

@@ -14,7 +14,7 @@ If it's for something else, just let me know and Eric will reach out to you shor
 
 const BUSINESS_CONFIRMED_MESSAGE = `Great! I'd be happy to help you with your business or IT needs.
 
-I can help you explore our services (WhatsApp chatbots, websites, custom software, AI, and general IT solutions), share pricing where available, discuss your project ideas, and connect you with Eric.
+I can help you explore our services (WhatsApp chatbots, websites, custom software, AI, and general IT solutions), discuss your project ideas, and connect you with Eric.
 
 What would you like help with today?`;
 
@@ -31,7 +31,7 @@ const FALLBACK_ERROR_MESSAGE =
   "I'm having a quick technical issue on my end right now. Please try sending that again in a moment, or let me know if you'd like to speak directly with the developer.";
 
 const AI_IDENTITY_DISCLOSURE =
-  "I'm an AI-powered virtual assistant supporting a software engineer and IT solutions developer. I can explain our services, share available pricing, gather details about your project, and connect you directly with the developer whenever you're ready.";
+  "I'm an AI-powered virtual assistant supporting Eric, a software engineer and IT solutions developer. I can explain our services, gather details about your project, and connect you directly with Eric whenever you're ready.";
 
 const GENERAL_IT_FALLBACK =
   "We also handle various IT-related solutions depending on the nature of the project. Could you explain what you need? I'll help you determine whether we can assist.";
@@ -60,7 +60,7 @@ const DEFAULT_KNOWLEDGE_BASE = [
     category: 'pricing',
     title: 'WhatsApp Chatbot Pricing',
     content:
-      'Standard WhatsApp chatbot package has two separate payments:\n- Initial Development Fee: GHS 500 (one-time payment for creating, configuring, and setting up the chatbot).\n- Monthly Hosting & Maintenance Fee: GHS 100 (recurring monthly payment covering cloud hosting and continued 24/7 operation of the chatbot).\n- First Month Total: GHS 600 (GHS 500 one-time development + GHS 100 first month hosting).\n- Subsequent Months: GHS 100 per month.\nImportant rules: Never confuse the one-time development fee with monthly hosting. Never claim GHS 500 covers lifetime hosting. Standard pricing covers the standard chatbot package; additional custom integrations or advanced features may require a separate quotation.',
+      "WhatsApp chatbot pricing is NOT fixed and no prices should be quoted automatically. Pricing depends on the customer's business needs, desired features, complexity, integrations, and hosting requirements. Never quote GHS 500, GHS 600, GHS 100, or any fixed amount—always gather the customer's requirements first so Eric can provide a tailored quotation directly.",
     is_active: true,
     sort_order: 8
   },
@@ -114,7 +114,7 @@ const DEFAULT_KNOWLEDGE_BASE = [
     category: 'pricing',
     title: 'General Pricing & Payment Policy',
     content:
-      'Use exact approved pricing from the Knowledge Base where available (such as the standard WhatsApp chatbot package). For websites, custom software, AI applications, and general IT projects, pricing depends on requirements, complexity, and budget—the developer provides a tailored quotation after understanding the scope. Never pressure customers for immediate payment and NEVER invent payment accounts, mobile money (MoMo) numbers, or bank details; explain that the developer provides official payment instructions.',
+      "Pricing is NOT fixed for any service—including WhatsApp chatbots, websites, custom software, AI applications, and general IT projects. Never quote or invent any price or fee automatically. Always gather the customer's requirements, goals, and optional budget so Eric can provide a tailored quotation directly. Never pressure customers for immediate payment and NEVER invent payment accounts, mobile money (MoMo) numbers, or bank details; explain that Eric provides official payment instructions.",
     is_active: true,
     sort_order: 50
   },
@@ -123,7 +123,7 @@ const DEFAULT_KNOWLEDGE_BASE = [
     category: 'faq',
     title: 'How to Get Started',
     content:
-      'Tell us what you want to build or the IT problem you want solved. For WhatsApp chatbots, we gather your business name, industry, goals, desired features, and timeline, summarize your project with clear pricing, and connect you with the developer to get started.',
+      'Tell us what you want to build or the IT problem you want solved. For WhatsApp chatbots, we gather your business name, industry, goals, desired features, and timeline, summarize your project, and connect you with Eric for a tailored quotation and next steps.',
     is_active: true,
     sort_order: 60
   },

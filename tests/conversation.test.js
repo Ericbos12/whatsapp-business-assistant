@@ -274,12 +274,12 @@ test('Handles negative domain reply, short Yes, and natural dates like "By 10th 
   }
 });
 
-test('Quotes WhatsApp chatbot pricing dynamically from KB, explains monthly fee, handles general IT & payments safely', async () => {
+test('Does not quote fixed WhatsApp chatbot prices by default, handles general IT & payments safely', async () => {
   const ctx = await startTestServer({
     env: { DEVELOPER_WHATSAPP_NUMBER: '233200572859' }
   });
   try {
-    // 1. WhatsApp chatbot pricing (GHS 500 one-time + GHS 100/mo = GHS 600 first month)
+    // 1. WhatsApp chatbot pricing defers to tailored quotation (never quotes GHS 500 / 600 / 100)
     await ctx.postSignedWebhook(
       buildTextWebhook({ id: 'kb-0', from: '233209222222', name: 'Yaw', body: 'Hi' })
     );
@@ -287,17 +287,18 @@ test('Quotes WhatsApp chatbot pricing dynamically from KB, explains monthly fee,
       buildTextWebhook({ id: 'kb-1', from: '233209222222', name: 'Yaw', body: 'How much does a WhatsApp chatbot cost?' })
     );
     const priceText = priceRes.json.results[0].replies.join('\n');
-    assert.match(priceText, /GHS 500/);
-    assert.match(priceText, /GHS 100/);
-    assert.match(priceText, /GHS 600/);
+    assert.doesNotMatch(priceText, /GHS\s*(500|600|100)/i);
+    assert.doesNotMatch(priceText, /\b(500|600)\b/);
+    assert.match(priceText, /tailored quotation|depends on/i);
 
-    // 2. Why is there a monthly payment?
+    // 2. Explaining hosting / monthly payment does not quote fixed amounts
     const whyRes = await ctx.postSignedWebhook(
       buildTextWebhook({ id: 'kb-2', from: '233209222222', name: 'Yaw', body: 'Why is there a monthly payment?' })
     );
-    assert.match(whyRes.json.results[0].replies[0], /hosting and continued operation/i);
+    assert.doesNotMatch(whyRes.json.results[0].replies[0], /GHS\s*(500|600|100)/i);
+    assert.match(whyRes.json.results[0].replies[0], /hosting|24\/7/i);
 
-    // 3. Updating KB pricing via Admin API immediately updates quoted pricing (no hardcoded prices!)
+    // 3. Updating KB pricing via Admin API still works dynamically if Eric ever sets prices later
     await fetch(`${ctx.baseUrl}/api/admin/knowledge/pricing-whatsapp-chatbot`, {
       method: 'PUT',
       headers: { 'X-Admin-Key': 'test_admin_key_123', 'Content-Type': 'application/json' },
