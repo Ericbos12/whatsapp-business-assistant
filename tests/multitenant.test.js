@@ -258,3 +258,89 @@ test('Multi-tenant AI Auto-Builder generates bot logic and seeds Knowledge Base 
     await ctx.close();
   }
 });
+
+test('Flyer DEMO mode fast-tracks DEMO past screening & unpauses chats while keeping normal screening for Hi', async () => {
+  const ctx = await startTestServer();
+  const masterHeaders = {
+    'X-Admin-Key': 'test_admin_key_123',
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    const createRes = await fetch(`${ctx.baseUrl}/api/admin/tenants`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({
+        id: 'eric',
+        name: 'Software Engineering & AI Solutions (0247308419)',
+        owner_name: 'Eric',
+        pairing_phone: '233247308419',
+        handover_phone: '233247308419',
+        purpose_screening_enabled: true,
+        system_instructions: '[DEMO_MODE]\nInteractive flyer demo enabled.'
+      })
+    });
+    assert.equal(createRes.status, 201);
+
+    const ericClient = new MockWhatsAppClient();
+    ctx.services.whatsappManager.setClient('eric', ericClient);
+
+    // 1. Normal contact sending "Hi" gets standard Business vs Something Else screening
+    const normalRes = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'eric',
+      waMessageId: 'demo-norm-1',
+      from: '233240111222',
+      waId: '233240111222',
+      senderName: 'Kwame',
+      type: 'text',
+      text: 'Hi'
+    });
+    assert.equal(normalRes.purposeStatus, 'pending');
+    assert.match(normalRes.replies[0], /business purposes/i);
+
+    // Pause Kwame's chat (simulating an old personal conversation)
+    await ctx.db.updateConversation(normalRes.conversationId, { automation_paused: true });
+
+    // 2. Kwame later replies "DEMO" to Eric's flyer -> unpauses and launches Interactive Live Demo!
+    const demoRes = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'eric',
+      waMessageId: 'demo-trig-1',
+      from: '233240111222',
+      waId: '233240111222',
+      senderName: 'Kwame',
+      type: 'text',
+      text: 'DEMO'
+    });
+    assert.equal(demoRes.demoStarted, true);
+    assert.equal(demoRes.purposeStatus, 'business');
+    assert.match(demoRes.replies[0], /Live WhatsApp AI Bot Demo/);
+    assert.match(demoRes.replies[0], /Online Shop/);
+
+    // 3. Kwame replies "1" -> enters Online Shop live demo
+    const pick1 = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'eric',
+      waMessageId: 'demo-pick-1',
+      from: '233240111222',
+      waId: '233240111222',
+      senderName: 'Kwame',
+      type: 'text',
+      text: '1'
+    });
+    assert.match(pick1.replies[0], /StyleHub Boutique/);
+
+    // 4. Kwame replies "I want one" -> transitions to Eric's lead capture without fixed price
+    const wantOne = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'eric',
+      waMessageId: 'demo-want-1',
+      from: '233240111222',
+      waId: '233240111222',
+      senderName: 'Kwame',
+      type: 'text',
+      text: 'I want one'
+    });
+    assert.match(wantOne.replies[0], /business name/i);
+    assert.doesNotMatch(wantOne.replies[0], /GHS\s*500|GHS\s*600/i);
+  } finally {
+    await ctx.close();
+  }
+});

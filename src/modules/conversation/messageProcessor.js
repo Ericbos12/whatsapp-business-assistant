@@ -18,6 +18,37 @@ function isPureGreeting(text) {
   );
 }
 
+function isDemoTrigger(text) {
+  const s = String(text || '').trim().toLowerCase();
+  if (!s) return false;
+  return (
+    /^(demo|bot demo|try demo|start demo|show demo|run demo|send demo|whatsapp bot demo|live demo)[!.?\s]*$/i.test(
+      s
+    ) ||
+    /^(hi|hello|hey)?[\s,!.-]*(i want (a |the |to try (a |the )?)?demo|can i (see|try|get) (a |the )?demo|show me (a |the )?demo|demo please)[!.?\s]*$/i.test(
+      s
+    )
+  );
+}
+
+function hasDemoMode(tenant) {
+  return Boolean(tenant && /\[DEMO_MODE\]/i.test(String(tenant.system_instructions || '')));
+}
+
+function buildInteractiveDemoMenu(tenant) {
+  const owner = tenant?.owner_name || 'Eric';
+  return (
+    `🚀 *Welcome to ${owner}'s Live WhatsApp AI Bot Demo!*\n\n` +
+    `You're chatting live with an AI-powered WhatsApp assistant built by ${owner}—working 24/7 to reply to customers, answer questions, take orders or bookings, and capture leads automatically.\n\n` +
+    `*Pick a live business demo to try right now* (reply with 1, 2, 3, or 4):\n` +
+    `1️⃣ *Online Shop / Boutique* — browse items, ask delivery fees & place a sample order\n` +
+    `2️⃣ *Clinic / Salon Booking* — check services & book a sample appointment\n` +
+    `3️⃣ *Restaurant / Food Delivery* — view menu & place a sample food order\n` +
+    `4️⃣ *Test It For YOUR Business* — tell me your business and watch me act as YOUR bot live!\n\n` +
+    `💡 Anytime you want a bot like this for your business, just reply *"I want one"* or *"Talk to ${owner}"*.`
+  );
+}
+
 /**
  * Classifies a contact's reply to the initial "business purpose vs. something else" screening prompt.
  * Returns: 'personal' | 'business_only' | 'business_with_details' | 'unclear'
@@ -280,6 +311,51 @@ class MessageProcessor {
         'Global automation paused; inbound message logged without auto-reply'
       );
       return { duplicate: false, paused: true, conversationId: conversation.id, replies: [] };
+    }
+
+    // 6b. Interactive Flyer DEMO fast-track (bypasses personal screening & unpauses existing chats)
+    if (hasDemoMode(tenant) && isDemoTrigger(effectiveText)) {
+      conversation =
+        (await this.db.updateConversation(conversation.id, {
+          automation_paused: false,
+          status: 'open',
+          handover_requested: false,
+          welcome_sent_at: new Date().toISOString(),
+          purpose_status: 'business',
+          summary: 'Contact triggered Interactive Live WhatsApp Bot Demo via flyer'
+        })) || conversation;
+
+      if (typeof this.db.resolveConversationHandoverEvents === 'function') {
+        await this.db.resolveConversationHandoverEvents(conversation.id);
+      }
+
+      await this.db.upsertLead(
+        conversation.id,
+        customer.id,
+        {
+          service_category: 'whatsapp_chatbot',
+          project_type: 'WhatsApp AI chatbot (Flyer Demo)',
+          status: 'discovering',
+          summary: 'Replied DEMO to WhatsApp Bot flyer'
+        },
+        tenant.id
+      );
+
+      const demoOut = await this.dispatchOutbound({
+        tenantId: tenant.id,
+        to: customer.phone,
+        conversationId: conversation.id,
+        text: buildInteractiveDemoMenu(tenant),
+        interactiveMode: 'text'
+      });
+
+      return {
+        duplicate: false,
+        demoStarted: true,
+        conversationId: conversation.id,
+        purposeStatus: 'business',
+        replies: [demoOut.saved.content]
+      };
     }
 
     if (conversation.automation_paused) {
@@ -759,4 +835,4 @@ class MessageProcessor {
   }
 }
 
-module.exports = { MessageProcessor, classifyPurposeReply };
+module.exports = { MessageProcessor, classifyPurposeReply, isDemoTrigger };

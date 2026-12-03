@@ -239,13 +239,114 @@ function buildRequirementsSummary(lead, customer, knowledgeBase = []) {
   return parts.join('\n');
 }
 
-function generateClientTenantFallback({ tenant, userMessage, customer = {}, lead = null, knowledgeBase = [] }) {
+function generateClientTenantFallback({ tenant, userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
   const text = String(userMessage || '').trim();
   const lower = text.toLowerCase();
   const businessName = tenant.name || 'our business';
   const ownerName = tenant.owner_name || 'our team';
   const activeKb = (knowledgeBase || []).filter((k) => k.is_active !== false);
   const { customerUpdates } = extractInlineDetails(text, lead || {});
+  const isDemoEnabled = /\[DEMO_MODE\]/i.test(String(tenant.system_instructions || ''));
+  const lastOut =
+    [...(historyMessages || [])].reverse().find((m) => m.direction === 'outbound')?.content || '';
+
+  // 0. Interactive Live Demo mode (when enabled on this tenant)
+  if (isDemoEnabled) {
+    const justShowedDemoMenu = /Pick a live business demo to try right now/i.test(lastOut);
+    if (justShowedDemoMenu) {
+      if (text === '1' || /\b(shop|boutique|store|fashion|ecommerce|e-commerce)\b/i.test(lower)) {
+        return {
+          reply:
+            '🛍️ *[DEMO MODE — StyleHub Boutique]*\n' +
+            'Welcome to StyleHub Boutique! Here are today\'s top picks:\n' +
+            '• Classic Sneakers — GHS 350\n' +
+            '• Leather Crossbody Bag — GHS 280\n' +
+            '• Smart Fitness Watch — GHS 420\n\n' +
+            'We deliver across Accra (same day) and nationwide! Which item would you like to ask about or place a sample order for?\n' +
+            `_(Reply *"I want one"* anytime to get a bot like this for your own business!)_`,
+          intent: 'whatsapp_chatbot',
+          customer_updates: customerUpdates,
+          lead_updates: { service_category: 'whatsapp_chatbot', purpose: 'Tested Online Shop Bot Demo', status: 'discovering' },
+          needs_handover: false,
+          handover_reason: null,
+          show_service_list: false,
+          conversation_summary: 'Testing Online Shop live WhatsApp bot demo.',
+          provider: 'fallback'
+        };
+      }
+      if (text === '2' || /\b(clinic|salon|spa|booking|appointment|dental)\b/i.test(lower)) {
+        return {
+          reply:
+            '✨ *[DEMO MODE — GlowCare Clinic & Spa]*\n' +
+            'Welcome to GlowCare! Our popular services:\n' +
+            '• General Consultation\n' +
+            '• Deep Cleansing Facial\n' +
+            '• Teeth Cleaning & Whitening\n\n' +
+            'We\'re open Mon–Sat, 8:00 AM – 6:00 PM. Which service would you like to book, and what day/time works best for you?\n' +
+            `_(Reply *"I want one"* anytime to build a bot like this for your business!)_`,
+          intent: 'whatsapp_chatbot',
+          customer_updates: customerUpdates,
+          lead_updates: { service_category: 'whatsapp_chatbot', purpose: 'Tested Clinic/Salon Booking Demo', status: 'discovering' },
+          needs_handover: false,
+          handover_reason: null,
+          show_service_list: false,
+          conversation_summary: 'Testing Clinic/Salon live WhatsApp bot demo.',
+          provider: 'fallback'
+        };
+      }
+      if (text === '3' || /\b(restaurant|food|kitchen|delivery|menu|jollof)\b/i.test(lower)) {
+        return {
+          reply:
+            '🍽️ *[DEMO MODE — TasteBox Kitchen]*\n' +
+            'Welcome to TasteBox Kitchen! Today\'s hot menu:\n' +
+            '• Smoky Jollof + Grilled Chicken — GHS 95\n' +
+            '• Special Fried Rice + Spicy Wings — GHS 105\n' +
+            '• Fresh Pineapple-Ginger Smoothie — GHS 35\n\n' +
+            'What would you like to order, and would you prefer delivery or pickup?\n' +
+            `_(Reply *"I want one"* anytime to build a bot like this for your business!)_`,
+          intent: 'whatsapp_chatbot',
+          customer_updates: customerUpdates,
+          lead_updates: { service_category: 'whatsapp_chatbot', purpose: 'Tested Restaurant Ordering Demo', status: 'discovering' },
+          needs_handover: false,
+          handover_reason: null,
+          show_service_list: false,
+          conversation_summary: 'Testing Restaurant live WhatsApp bot demo.',
+          provider: 'fallback'
+        };
+      }
+      if (text === '4' || /\b(my (own )?business|custom|for me)\b/i.test(lower)) {
+        return {
+          reply:
+            '🎯 *Awesome! Let\'s test a custom AI bot for YOUR business right now!*\n\n' +
+            'Tell me your *business name* and *what you sell or offer* (just 1–2 sentences), and I\'ll immediately act as your WhatsApp AI assistant so you can test it live!',
+          intent: 'whatsapp_chatbot',
+          customer_updates: customerUpdates,
+          lead_updates: { service_category: 'whatsapp_chatbot', purpose: 'Testing Custom Business Bot Demo', status: 'discovering' },
+          needs_handover: false,
+          handover_reason: null,
+          show_service_list: false,
+          conversation_summary: 'Contact wants to test custom AI bot for their own business.',
+          provider: 'fallback'
+        };
+      }
+    }
+
+    if (/\b(i want one|build mine|get (a |my )?bot|want (a |this )?bot|create (one|a bot) for me|interested in getting)\b/i.test(lower)) {
+      return {
+        reply:
+          `Awesome! ${ownerName} builds custom 24/7 AI WhatsApp bots tailored to your exact business. Pricing depends on your business needs and features.\n\n` +
+          `To get started, what is your *business name* and what main tasks would you like your WhatsApp bot to handle? (Or say *"Talk to ${ownerName}"* to connect directly!)`,
+        intent: 'whatsapp_chatbot',
+        customer_updates: customerUpdates,
+        lead_updates: { service_category: 'whatsapp_chatbot', status: 'qualified' },
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: 'Demo contact expressed interest in getting their own WhatsApp bot.',
+        provider: 'fallback'
+      };
+    }
+  }
 
   // 1. AI honesty check
   if (/\b(are you human|are you a human|are you real|are you a bot|are you ai|real person)\b/i.test(lower)) {
@@ -365,7 +466,7 @@ function generateClientTenantFallback({ tenant, userMessage, customer = {}, lead
 
 function generateFallbackResponse({ tenant = null, userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
   if (tenant && tenant.id && tenant.id !== 'default') {
-    return generateClientTenantFallback({ tenant, userMessage, customer, lead, knowledgeBase });
+    return generateClientTenantFallback({ tenant, userMessage, historyMessages, customer, lead, knowledgeBase });
   }
 
   let text = String(userMessage || '').trim();
