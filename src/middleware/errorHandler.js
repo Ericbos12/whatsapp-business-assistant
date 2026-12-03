@@ -1,8 +1,8 @@
 const { logger } = require('../utils/logger');
 const { getEnv } = require('../config/env');
 
-function notFoundHandler(req, res) {
-  res.status(404).json({ error: 'Not found', path: req.originalUrl });
+function notFoundHandler(_req, res) {
+  res.status(404).json({ error: 'Not found' });
 }
 
 function errorHandler(err, req, res, _next) {

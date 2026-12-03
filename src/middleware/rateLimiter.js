@@ -23,7 +23,19 @@ function createWebhookRateLimiter() {
   });
 }
 
+function createAuthFailureRateLimiter() {
+  return rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 15,
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many failed authentication attempts. Please try again in 15 minutes.' }
+  });
+}
+
 module.exports = {
   createGeneralRateLimiter,
-  createWebhookRateLimiter
+  createWebhookRateLimiter,
+  createAuthFailureRateLimiter
 };

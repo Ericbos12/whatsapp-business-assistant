@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { getEnv } = require('../config/env');
+const { logger } = require('../utils/logger');
 
 function safeEqual(a, b) {
   const bufA = Buffer.from(String(a || ''), 'utf8');
@@ -67,6 +68,7 @@ function createAdminAuthMiddleware({ db = null } = {}) {
         return next();
       }
 
+      logger.warn({ ip: req.ip, path: req.originalUrl }, 'Unauthorized admin API request blocked');
       return res.status(401).json({ error: 'Unauthorized admin request' });
     } catch (err) {
       return next(err);

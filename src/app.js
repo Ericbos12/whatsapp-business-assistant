@@ -2,7 +2,7 @@ const path = require('path');
 const express = require('express');
 const helmet = require('helmet');
 const { getEnv } = require('./config/env');
-const { createGeneralRateLimiter } = require('./middleware/rateLimiter');
+const { createGeneralRateLimiter, createAuthFailureRateLimiter } = require('./middleware/rateLimiter');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const { WhatsAppClient } = require('./modules/whatsapp/whatsappClient');
 const { BaileysSessionManager } = require('./modules/whatsapp/baileysManager');
@@ -65,21 +65,35 @@ function createApp({
   });
 
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  // Prevent search engine indexing of the server & admin portal
+  app.use((_req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    next();
+  });
 
   // Security headers (allowing inline admin styles/scripts served from same origin)
   app.use(
     helmet({
+      referrerPolicy: { policy: 'no-referrer' },
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'"],
           styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", 'data:']
+          imgSrc: ["'self'", 'data:'],
+          frameAncestors: ["'none'"]
         }
       }
     })
   );
+
+  // Disallow all web crawlers
+  app.get('/robots.txt', (_req, res) => {
+    res.type('text/plain').send('User-agent: *\nDisallow: /\n');
+  });
 
   // Capture raw request buffer for X-Hub-Signature-256 verification on /webhook
   app.use(
@@ -91,28 +105,12 @@ function createApp({
     })
   );
 
-  // Health endpoint
+  // Minimal unauthenticated health endpoint (exposes no internal counts, tenants, or config)
   app.get(['/', '/health'], async (_req, res, next) => {
     try {
-      const env = getEnv();
       await db.ping();
-      const [stats, tenants] = await Promise.all([
-        db.getDashboardStats(null),
-        typeof db.listTenants === 'function' ? db.listTenants() : Promise.resolve([])
-      ]);
-      const statuses = resolvedManager.getAllStatuses();
-      const connectedBots = Object.values(statuses).filter((s) => s.connected).length;
-      res.json({
-        status: 'ok',
-        service: 'whatsapp-business-assistant',
-        multiTenant: true,
-        storageMode: db.mode,
-        aiProvider: env.aiProvider,
-        whatsappConfigured: resolvedManager.isConfigured('default'),
-        totalTenants: tenants.length || 1,
-        connectedBots,
-        stats
-      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ status: 'ok' });
     } catch (err) {
       next(err);
     }
@@ -121,16 +119,29 @@ function createApp({
   // Official Meta WhatsApp Cloud API webhook routes (routes to default tenant)
   app.use('/webhook', createWebhookRouter({ messageProcessor }));
 
-  // Authenticated Admin REST API (rate limited; supports Master Admin + Scoped Client Bot keys)
+  // Authenticated Admin REST API (general rate limit + brute-force auth lock + no-store caching)
   app.use(
     '/api/admin',
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      next();
+    },
     createGeneralRateLimiter(),
+    createAuthFailureRateLimiter(),
     createAdminRouter({ db, whatsappClient, whatsappManager: resolvedManager })
   );
 
-  // Serve Admin Web Dashboard static files
+  // Serve ONLY the Admin Web Dashboard static assets (explicitly deny dotfiles & indexing)
   const adminPublicDir = path.resolve(__dirname, 'public/admin');
-  app.use('/admin', express.static(adminPublicDir));
+  app.use(
+    '/admin',
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    },
+    express.static(adminPublicDir, { dotfiles: 'deny', index: 'index.html' })
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

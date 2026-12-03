@@ -148,3 +148,53 @@ test('SQL migration runner and PostgresStore execute parameterized SQL queries c
   assert.equal(claimed, true);
   assert.ok(executed.some((q) => q.sql.includes('INSERT INTO processed_webhooks')));
 });
+
+test('Security hardening: blocks sensitive file probes, minimizes /health, and sets no-index/no-store headers', async () => {
+  const ctx = await startTestServer();
+  try {
+    // 1. /health returns ONLY { status: 'ok' } with no internal stats or config leak
+    const healthRes = await fetch(`${ctx.baseUrl}/health`);
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.headers.get('x-powered-by'), null);
+    assert.match(healthRes.headers.get('x-robots-tag') || '', /noindex/i);
+    const healthJson = await healthRes.json();
+    assert.deepEqual(healthJson, { status: 'ok' });
+
+    // 2. robots.txt disallows crawlers
+    const robotsRes = await fetch(`${ctx.baseUrl}/robots.txt`);
+    assert.equal(robotsRes.status, 200);
+    assert.match(await robotsRes.text(), /Disallow:\s*\//);
+
+    // 3. Direct probes for sensitive files and path traversal are rejected with 404
+    const sensitivePaths = [
+      '/.env',
+      '/.env.example',
+      '/package.json',
+      '/src/index.js',
+      '/migrations/001_initial_schema.sql',
+      '/.git/config',
+      '/admin/.env',
+      '/admin/../../.env'
+    ];
+    for (const p of sensitivePaths) {
+      const r = await fetch(`${ctx.baseUrl}${p}`);
+      assert.equal(r.status, 404, `Expected 404 for ${p}, got ${r.status}`);
+    }
+
+    // 4. Admin API sets Cache-Control: no-store and locks out brute-force attempts (429)
+    let lastStatus = 0;
+    for (let i = 0; i < 16; i += 1) {
+      const r = await fetch(`${ctx.baseUrl}/api/admin/overview`, {
+        headers: { 'X-Admin-Key': `wrong_key_${i}` }
+      });
+      lastStatus = r.status;
+      if (i === 0) {
+        assert.equal(r.status, 401);
+        assert.match(r.headers.get('cache-control') || '', /no-store/i);
+      }
+    }
+    assert.equal(lastStatus, 429, 'Expected 429 rate limit lockout after repeated failed admin logins');
+  } finally {
+    await ctx.close();
+  }
+});
