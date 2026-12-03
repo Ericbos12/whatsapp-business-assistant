@@ -239,7 +239,135 @@ function buildRequirementsSummary(lead, customer, knowledgeBase = []) {
   return parts.join('\n');
 }
 
-function generateFallbackResponse({ userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
+function generateClientTenantFallback({ tenant, userMessage, customer = {}, lead = null, knowledgeBase = [] }) {
+  const text = String(userMessage || '').trim();
+  const lower = text.toLowerCase();
+  const businessName = tenant.name || 'our business';
+  const ownerName = tenant.owner_name || 'our team';
+  const activeKb = (knowledgeBase || []).filter((k) => k.is_active !== false);
+  const { customerUpdates } = extractInlineDetails(text, lead || {});
+
+  // 1. AI honesty check
+  if (/\b(are you human|are you a human|are you real|are you a bot|are you ai|real person)\b/i.test(lower)) {
+    return {
+      reply: `I'm ${businessName}'s AI-powered virtual assistant! I can share information about our services, answer common questions, and connect you with ${ownerName} whenever you'd like.`,
+      intent: 'general',
+      customer_updates: customerUpdates,
+      lead_updates: {},
+      needs_handover: false,
+      handover_reason: null,
+      show_service_list: false,
+      conversation_summary: lead?.summary || 'Customer asked about assistant identity.',
+      provider: 'fallback'
+    };
+  }
+
+  // 2. Greetings
+  if (/^(hi|hello|hey|good morning|good afternoon|good evening|hola|yo)[!.?\s]*$/i.test(lower)) {
+    return {
+      reply: `Hello! 👋 Welcome to ${businessName}. How can I help you today?`,
+      intent: 'greeting',
+      customer_updates: customerUpdates,
+      lead_updates: {},
+      needs_handover: false,
+      handover_reason: null,
+      show_service_list: false,
+      conversation_summary: lead?.summary || 'Customer greeted the assistant.',
+      provider: 'fallback'
+    };
+  }
+
+  // 3. Thank you
+  if (/^(thanks|thank you|thx|appreciate it|ok thanks|okay thanks)[!.?\s]*$/i.test(lower)) {
+    return {
+      reply: `You're very welcome! Let me know anytime if you have another question or would like to speak with ${ownerName}.`,
+      intent: 'general',
+      customer_updates: customerUpdates,
+      lead_updates: {},
+      needs_handover: false,
+      handover_reason: null,
+      show_service_list: false,
+      conversation_summary: lead?.summary || 'Customer thanked the assistant.',
+      provider: 'fallback'
+    };
+  }
+
+  // 4. Knowledge base keyword matching
+  const words = lower
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !['the', 'and', 'for', 'you', 'your', 'are', 'with', 'have', 'this', 'that', 'can', 'how', 'what', 'about', 'from'].includes(w));
+
+  let bestItem = null;
+  let bestScore = 0;
+  for (const item of activeKb) {
+    const haystack = `${item.title || ''} ${item.category || ''} ${item.content || ''}`.toLowerCase();
+    let score = 0;
+    for (const w of words) {
+      if (haystack.includes(w)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestItem = item;
+    }
+  }
+
+  if (bestItem && bestScore >= 1) {
+    return {
+      reply: `${bestItem.content}\n\nWould you like more details, or should I connect you with ${ownerName}?`,
+      intent: bestItem.category === 'pricing' ? 'pricing' : 'services',
+      customer_updates: customerUpdates,
+      lead_updates: {
+        service_category: bestItem.title,
+        purpose: text.slice(0, 240),
+        status: 'discovering'
+      },
+      needs_handover: false,
+      handover_reason: null,
+      show_service_list: false,
+      conversation_summary: `Customer enquired about ${bestItem.title}.`,
+      provider: 'fallback'
+    };
+  }
+
+  // 5. General services / pricing fallback using overview KB if available
+  const overview = activeKb.find((k) => k.slug === 'business-overview') || activeKb[0];
+  if (/\b(services|what do you do|offer|price|pricing|cost|how much|hours|location|book|order)\b/i.test(lower)) {
+    const info = overview
+      ? `${overview.content}\n\n`
+      : `Welcome to ${businessName}! `;
+    return {
+      reply: `${info}Could you tell me a bit more about what you need so I can assist or connect you with ${ownerName}?`,
+      intent: 'services',
+      customer_updates: customerUpdates,
+      lead_updates: { purpose: text.slice(0, 240), status: 'discovering' },
+      needs_handover: false,
+      handover_reason: null,
+      show_service_list: false,
+      conversation_summary: `Customer asked general enquiry: "${text.slice(0, 100)}"`,
+      provider: 'fallback'
+    };
+  }
+
+  // 6. General enquiry acknowledgement
+  return {
+    reply: `Thanks for reaching out to ${businessName}! Could you share a few more details about what you need, or let me know if you'd like me to connect you directly with ${ownerName}?`,
+    intent: 'general',
+    customer_updates: customerUpdates,
+    lead_updates: text.length >= 10 ? { purpose: text.slice(0, 240), status: 'discovering' } : {},
+    needs_handover: false,
+    handover_reason: null,
+    show_service_list: false,
+    conversation_summary: lead?.summary || `Customer message: "${text.slice(0, 100)}"`,
+    provider: 'fallback'
+  };
+}
+
+function generateFallbackResponse({ tenant = null, userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
+  if (tenant && tenant.id && tenant.id !== 'default') {
+    return generateClientTenantFallback({ tenant, userMessage, customer, lead, knowledgeBase });
+  }
+
   let text = String(userMessage || '').trim();
   const lastAssistantMsg =
     [...(historyMessages || [])].reverse().find((m) => m.direction === 'outbound')?.content || '';

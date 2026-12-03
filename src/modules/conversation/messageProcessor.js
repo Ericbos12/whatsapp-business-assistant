@@ -71,6 +71,7 @@ class MessageProcessor {
     aiService,
     handoverService,
     whatsappClient,
+    whatsappManager = null,
     mediaService,
     settlementEvaluator = evaluatePausedConversation
   }) {
@@ -78,8 +79,38 @@ class MessageProcessor {
     this.aiService = aiService;
     this.handoverService = handoverService;
     this.whatsappClient = whatsappClient;
+    this.whatsappManager = whatsappManager;
     this.mediaService = mediaService;
     this.settlementEvaluator = settlementEvaluator;
+  }
+
+  getClientForTenant(tenantId = 'default') {
+    const tid = tenantId || 'default';
+    return (
+      this.whatsappManager?.getClient(tid) ||
+      (tid === 'default' ? this.whatsappClient : null)
+    );
+  }
+
+  buildTenantWelcomeMessage(tenant) {
+    if (tenant?.welcome_message) return tenant.welcome_message;
+    if (!tenant || tenant.id === 'default') return WELCOME_MESSAGE;
+    const owner = tenant.owner_name || 'our team';
+    if (tenant.purpose_screening_enabled) {
+      return `Hello! 👋 Welcome to *${tenant.name}*!\n\nI'm ${tenant.name}'s AI-powered virtual assistant. Are you messaging for *business purposes*, or is it for *something else*?\n\nIf it's for something else, just let me know and ${owner} will reach out to you shortly.`;
+    }
+    return `Hello! 👋 Welcome to *${tenant.name}*! I'm the AI virtual assistant here to help you with any questions, bookings, or enquiries. How can I assist you today?`;
+  }
+
+  buildTenantBusinessConfirmedMessage(tenant) {
+    if (!tenant || tenant.id === 'default') return BUSINESS_CONFIRMED_MESSAGE;
+    return `Great! I'd be happy to help you with *${tenant.name}*. What can I assist you with today?`;
+  }
+
+  buildTenantClarificationMessage(tenant) {
+    if (!tenant || tenant.id === 'default') return PURPOSE_CLARIFICATION_MESSAGE;
+    const owner = tenant.owner_name || 'our team';
+    return `Just to be sure—are you reaching out for *business purposes* regarding ${tenant.name}, or is it for *something else*? Reply *1* for Business or *2* for Something else, and if it's something else ${owner} will reach out to you shortly.`;
   }
 
   shouldSendWelcome(conversation) {
@@ -93,26 +124,27 @@ class MessageProcessor {
     return hoursSinceWelcome >= env.welcomeResetHours && hoursSinceLastMsg >= env.welcomeResetHours;
   }
 
-  async dispatchOutbound({ to, conversationId, text, interactiveMode = 'text' }) {
+  async dispatchOutbound({ tenantId = 'default', to, conversationId, text, interactiveMode = 'text' }) {
     let sendResult = { waMessageId: null };
     let deliveryStatus = 'logged';
+    const client = this.getClientForTenant(tenantId);
 
-    if (this.whatsappClient?.isConfigured()) {
+    if (client?.isConfigured()) {
       try {
         if (interactiveMode === 'purpose_screening') {
-          sendResult = await this.whatsappClient.sendInteractiveButtons(
+          sendResult = await client.sendInteractiveButtons(
             to,
             text,
             PURPOSE_SCREENING_BUTTONS
           );
         } else if (interactiveMode === 'welcome_buttons') {
-          sendResult = await this.whatsappClient.sendInteractiveButtons(
+          sendResult = await client.sendInteractiveButtons(
             to,
             text,
             QUICK_SERVICE_BUTTONS
           );
         } else if (interactiveMode === 'service_list') {
-          sendResult = await this.whatsappClient.sendInteractiveList(to, {
+          sendResult = await client.sendInteractiveList(to, {
             headerText: 'Our Services',
             bodyText: text,
             footerText: 'Select a service or type your question',
@@ -120,18 +152,18 @@ class MessageProcessor {
             sections: SERVICE_LIST_SECTIONS
           });
         } else {
-          sendResult = await this.whatsappClient.sendText(to, text);
+          sendResult = await client.sendText(to, text);
         }
         deliveryStatus = 'sent';
       } catch (err) {
-        logger.error({ err: err.message, to, interactiveMode }, 'WhatsApp Cloud API send failed');
+        logger.error({ tenantId, err: err.message, to, interactiveMode }, 'WhatsApp send failed');
         // Fallback to plain text if interactive payload rejected
         if (interactiveMode !== 'text') {
           try {
-            sendResult = await this.whatsappClient.sendText(to, text);
+            sendResult = await client.sendText(to, text);
             deliveryStatus = 'sent';
           } catch (fallbackErr) {
-            logger.error({ err: fallbackErr.message, to }, 'WhatsApp plain text fallback failed');
+            logger.error({ tenantId, err: fallbackErr.message, to }, 'WhatsApp plain text fallback failed');
             deliveryStatus = 'failed';
           }
         } else {
@@ -158,28 +190,42 @@ class MessageProcessor {
    */
   async processIncomingMessage(incoming) {
     const env = getEnv();
+    const tenantId = incoming.tenantId || 'default';
+    const tenant = (typeof this.db.getTenantById === 'function'
+      ? await this.db.getTenantById(tenantId)
+      : null) || {
+      id: tenantId,
+      name: 'Software Engineering & AI Solutions',
+      owner_name: 'Eric',
+      purpose_screening_enabled: tenantId === 'default',
+      automation_paused: false,
+      is_active: true
+    };
+    const isDefaultTenant = tenant.id === 'default';
+    const client = this.getClientForTenant(tenant.id);
 
-    // 1. Duplicate webhook message protection
+    // 1. Duplicate webhook message protection (scoped per tenant)
     if (incoming.waMessageId) {
-      const claimed = await this.db.claimWebhookMessageId(incoming.waMessageId);
+      const claimed = await this.db.claimWebhookMessageId(incoming.waMessageId, tenant.id);
       if (!claimed) {
-        logger.info({ waMessageId: incoming.waMessageId }, 'Duplicate webhook message ignored');
+        logger.info({ tenantId: tenant.id, waMessageId: incoming.waMessageId }, 'Duplicate webhook message ignored');
         return { duplicate: true, replies: [] };
       }
     }
 
     // 2. Mark read (best effort)
-    if (incoming.waMessageId && this.whatsappClient?.isConfigured()) {
-      this.whatsappClient.markRead(incoming.waMessageId);
+    if (incoming.waMessageId && client?.isConfigured()) {
+      client.markRead(incoming.waMessageId);
     }
 
-    // 3. Upsert customer & retrieve isolated conversation
+    // 3. Upsert customer & retrieve isolated conversation for this tenant
     const customer = await this.db.upsertCustomer({
+      tenantId: tenant.id,
       waId: incoming.waId || incoming.from,
       phone: incoming.from,
       name: incoming.senderName
     });
-    let conversation = await this.db.getOrCreateConversation(customer.id);
+    let conversation = await this.db.getOrCreateConversation(customer.id, tenant.id);
     const previousLastMessageAt = conversation.last_message_at;
     let sendWelcome = this.shouldSendWelcome(conversation);
 
@@ -188,7 +234,7 @@ class MessageProcessor {
     let transcript = null;
 
     if (incoming.type === 'audio' && incoming.media) {
-      const tr = await this.mediaService.transcribeAudio(incoming.media);
+      const tr = await this.mediaService.transcribeAudio(incoming.media, { whatsappClient: client });
       if (tr.transcript) {
         transcript = tr.transcript;
         effectiveText = tr.transcript;
@@ -224,11 +270,13 @@ class MessageProcessor {
       rawPayload: incoming.raw || null
     });
 
-    // 6. Respect global pause, or evaluate whether a manually paused conversation has settled
-    const globalPaused = Boolean(await this.db.getSetting('global_automation_paused', false));
+    // 6. Respect bot-level / global pause, or evaluate whether a manually paused conversation has settled
+    const globalPaused = isDefaultTenant
+      ? Boolean(await this.db.getSetting('global_automation_paused', false)) || Boolean(tenant.automation_paused)
+      : Boolean(tenant.automation_paused);
     if (globalPaused) {
       logger.info(
-        { conversationId: conversation.id, globalPaused, convPaused: conversation.automation_paused },
+        { tenantId: tenant.id, conversationId: conversation.id, globalPaused, convPaused: conversation.automation_paused },
         'Global automation paused; inbound message logged without auto-reply'
       );
       return { duplicate: false, paused: true, conversationId: conversation.id, replies: [] };
@@ -302,42 +350,80 @@ class MessageProcessor {
 
     const replies = [];
 
-    // 7. Handle first-contact welcome & business vs. personal screening
+    // 7. Handle first-contact welcome & optional business vs. personal screening
+    const screeningEnabled = Boolean(tenant.purpose_screening_enabled);
+
     if (sendWelcome) {
+      if (screeningEnabled) {
+        conversation =
+          (await this.db.updateConversation(conversation.id, {
+            welcome_sent_at: new Date().toISOString(),
+            purpose_status: 'pending'
+          })) || conversation;
+
+        const welcomeOut = await this.dispatchOutbound({
+          tenantId: tenant.id,
+          to: customer.phone,
+          conversationId: conversation.id,
+          text: this.buildTenantWelcomeMessage(tenant),
+          interactiveMode: 'purpose_screening'
+        });
+        replies.push(welcomeOut.saved.content);
+
+        // Always pause after initial screening prompt to confirm business vs. something else
+        return {
+          duplicate: false,
+          conversationId: conversation.id,
+          purposeStatus: 'pending',
+          replies
+        };
+      }
+
+      // Screening disabled (pure business bot): record welcome_sent_at
       conversation =
         (await this.db.updateConversation(conversation.id, {
           welcome_sent_at: new Date().toISOString(),
-          purpose_status: 'pending'
+          purpose_status: 'business'
         })) || conversation;
 
-      const welcomeOut = await this.dispatchOutbound({
-        to: customer.phone,
-        conversationId: conversation.id,
-        text: WELCOME_MESSAGE,
-        interactiveMode: 'purpose_screening'
-      });
-      replies.push(welcomeOut.saved.content);
-
-      // Always pause after initial screening prompt to confirm business vs. something else
-      return {
-        duplicate: false,
-        conversationId: conversation.id,
-        purposeStatus: 'pending',
-        replies
-      };
+      // If it's a pure greeting, reply with the business welcome message right away
+      if (isPureGreeting(effectiveText)) {
+        const welcomeOut = await this.dispatchOutbound({
+          tenantId: tenant.id,
+          to: customer.phone,
+          conversationId: conversation.id,
+          text: this.buildTenantWelcomeMessage(tenant),
+          interactiveMode: isDefaultTenant ? 'welcome_buttons' : 'text'
+        });
+        replies.push(welcomeOut.saved.content);
+        return {
+          duplicate: false,
+          conversationId: conversation.id,
+          purposeStatus: 'business',
+          replies
+        };
+      }
+      // Otherwise fall through so the AI immediately answers their question on turn 1
     }
 
     // 7b. Process reply to the business vs. "something else" screening question
-    if (conversation.purpose_status === 'pending' || conversation.purpose_status === 'reprompted') {
+    if (
+      screeningEnabled &&
+      (conversation.purpose_status === 'pending' || conversation.purpose_status === 'reprompted')
+    ) {
       const classification = classifyPurposeReply(effectiveText, incoming.interactiveId);
+      const ownerName = tenant.owner_name || 'Eric';
 
       if (classification === 'personal') {
         const handover = await this.handoverService.triggerPersonalHandover({
+          tenant,
+          whatsappClient: client,
           customer,
           conversation,
-          reason: `Non-business / personal message for Eric: "${effectiveText.slice(0, 200)}"`
+          reason: `Non-business / personal message for ${ownerName}: "${effectiveText.slice(0, 200)}"`
         });
         const out = await this.dispatchOutbound({
+          tenantId: tenant.id,
           to: customer.phone,
           conversationId: conversation.id,
           text: handover.customerReply
@@ -358,10 +444,11 @@ class MessageProcessor {
             purpose_status: 'business'
           })) || conversation;
         const out = await this.dispatchOutbound({
+          tenantId: tenant.id,
           to: customer.phone,
           conversationId: conversation.id,
-          text: BUSINESS_CONFIRMED_MESSAGE,
-          interactiveMode: 'welcome_buttons'
+          text: this.buildTenantBusinessConfirmedMessage(tenant),
+          interactiveMode: isDefaultTenant ? 'welcome_buttons' : 'text'
         });
         replies.push(out.saved.content);
         return {
@@ -379,16 +466,17 @@ class MessageProcessor {
           })) || conversation;
         // Fall through to immediately answer their business enquiry below
       } else {
-        // Unclear reply during screening: clarify once, then default to personal handover for Eric
+        // Unclear reply during screening: clarify once, then default to personal handover
         if (conversation.purpose_status === 'pending') {
           conversation =
             (await this.db.updateConversation(conversation.id, {
               purpose_status: 'reprompted'
             })) || conversation;
           const out = await this.dispatchOutbound({
+            tenantId: tenant.id,
             to: customer.phone,
             conversationId: conversation.id,
-            text: PURPOSE_CLARIFICATION_MESSAGE,
+            text: this.buildTenantClarificationMessage(tenant),
             interactiveMode: 'purpose_screening'
           });
           replies.push(out.saved.content);
@@ -401,11 +489,14 @@ class MessageProcessor {
         }
 
         const handover = await this.handoverService.triggerPersonalHandover({
+          tenant,
+          whatsappClient: client,
           customer,
           conversation,
-          reason: `Unconfirmed / non-business message routed to Eric: "${effectiveText.slice(0, 200)}"`
+          reason: `Unconfirmed / non-business message routed to ${ownerName}: "${effectiveText.slice(0, 200)}"`
         });
         const out = await this.dispatchOutbound({
+          tenantId: tenant.id,
           to: customer.phone,
           conversationId: conversation.id,
           text: handover.customerReply
@@ -422,10 +513,12 @@ class MessageProcessor {
     }
 
     // 8. Handle unreadable voice note / captionless media gently
+    const ownerLabel = isDefaultTenant ? 'the developer' : (tenant.owner_name || 'our team');
     if (incoming.type === 'audio' && !transcript) {
       const replyText =
-        "Thanks for your voice note! I couldn't transcribe the audio automatically right now—could you type a quick summary of what you need, or let me know if you'd like the developer to listen and follow up?";
+        `Thanks for your voice note! I couldn't transcribe the audio automatically right now—could you type a quick summary of what you need, or let me know if you'd like ${ownerLabel} to listen and follow up?`;
       const out = await this.dispatchOutbound({
+        tenantId: tenant.id,
         to: customer.phone,
         conversationId: conversation.id,
         text: replyText
@@ -436,8 +529,9 @@ class MessageProcessor {
 
     if ((incoming.type === 'image' || incoming.type === 'document') && !incoming.text) {
       const kindLabel = incoming.type === 'document' ? 'document' : 'image';
-      const replyText = `Thanks for sharing that ${kindLabel}! I've saved it to your enquiry for the developer to review. Could you briefly tell me what you'd like us to look at or build based on it?`;
+      const replyText = `Thanks for sharing that ${kindLabel}! I've saved it to your enquiry for ${ownerLabel} to review. Could you briefly tell me what you'd like us to look at or help with based on it?`;
       const out = await this.dispatchOutbound({
+        tenantId: tenant.id,
         to: customer.phone,
         conversationId: conversation.id,
         text: replyText
@@ -450,12 +544,15 @@ class MessageProcessor {
     const existingLead = await this.db.getLeadByConversationId(conversation.id);
     if (isExplicitHandoverRequest(effectiveText, incoming.interactiveId)) {
       const handover = await this.handoverService.triggerHandover({
+        tenant,
+        whatsappClient: client,
         customer,
         conversation,
         lead: existingLead,
         reason: `Customer requested human assistance: "${effectiveText.slice(0, 200)}"`
       });
       const out = await this.dispatchOutbound({
+        tenantId: tenant.id,
         to: customer.phone,
         conversationId: conversation.id,
         text: handover.customerReply
@@ -469,17 +566,18 @@ class MessageProcessor {
       };
     }
 
-    // 10. Generate grounded AI response with full per-user memory & knowledge base
+    // 10. Generate grounded AI response with full per-user memory & tenant knowledge base
     try {
       const [recentMessages, knowledgeBase] = await Promise.all([
         this.db.getRecentMessages(conversation.id, env.aiMaxHistoryMessages),
-        this.db.listKnowledgeBase({ activeOnly: true })
+        this.db.listKnowledgeBase({ tenantId: tenant.id, activeOnly: true })
       ]);
 
       // Exclude the just-saved inbound message from history so it isn't duplicated
       const historyWithoutLatest = recentMessages.slice(0, -1);
 
       const aiResult = await this.aiService.generateResponse({
+        tenant,
         userMessage: effectiveText,
         historyMessages: historyWithoutLatest,
         customer,
@@ -501,23 +599,28 @@ class MessageProcessor {
         (v) => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0) && v !== false
       );
       if (hasLeadData) {
-        updatedLead = await this.db.upsertLead(conversation.id, customer.id, {
-          service_category: lu.service_category || undefined,
-          project_type: lu.project_type || undefined,
-          purpose: lu.purpose || undefined,
-          has_domain: lu.has_domain !== null && lu.has_domain !== undefined ? lu.has_domain : undefined,
-          existing_software: lu.existing_software || undefined,
-          business_problem: lu.business_problem || undefined,
-          features: Array.isArray(lu.features) ? lu.features : [],
-          timeline: lu.timeline || undefined,
-          budget: lu.budget || undefined,
-          summary: lu.summary || aiResult.conversation_summary || undefined,
-          developer_contact_approved:
-            lu.developer_contact_approved !== null && lu.developer_contact_approved !== undefined
-              ? lu.developer_contact_approved
-              : undefined,
-          status: lu.status || (lu.ready_for_summary ? 'qualified' : undefined)
-        });
+        updatedLead = await this.db.upsertLead(
+          conversation.id,
+          customer.id,
+          {
+            service_category: lu.service_category || undefined,
+            project_type: lu.project_type || undefined,
+            purpose: lu.purpose || undefined,
+            has_domain: lu.has_domain !== null && lu.has_domain !== undefined ? lu.has_domain : undefined,
+            existing_software: lu.existing_software || undefined,
+            business_problem: lu.business_problem || undefined,
+            features: Array.isArray(lu.features) ? lu.features : [],
+            timeline: lu.timeline || undefined,
+            budget: lu.budget || undefined,
+            summary: lu.summary || aiResult.conversation_summary || undefined,
+            developer_contact_approved:
+              lu.developer_contact_approved !== null && lu.developer_contact_approved !== undefined
+                ? lu.developer_contact_approved
+                : undefined,
+            status: lu.status || (lu.ready_for_summary ? 'qualified' : undefined)
+          },
+          tenant.id
+        );
       }
 
       // Update rolling conversation summary
@@ -528,23 +631,28 @@ class MessageProcessor {
           })) || conversation;
       }
 
-      // If AI detected handover / customer confirmed developer contact, trigger verified handover
+      // If AI detected handover / customer confirmed owner contact, trigger verified handover
       if (aiResult.needs_handover || lu.developer_contact_approved === true) {
-        const handoverReason = aiResult.handover_reason || 'Customer requested developer follow-up';
+        const handoverReason = aiResult.handover_reason || `Customer requested follow-up from ${ownerLabel}`;
         const isPersonalSwitch = /\b(personal|non[- ]?business|something else)\b/i.test(handoverReason);
         const handover = isPersonalSwitch
           ? await this.handoverService.triggerPersonalHandover({
+              tenant,
+              whatsappClient: client,
               customer: updatedCustomer,
               conversation,
               reason: handoverReason
             })
           : await this.handoverService.triggerHandover({
+              tenant,
+              whatsappClient: client,
               customer: updatedCustomer,
               conversation,
               lead: updatedLead,
               reason: handoverReason
             });
         const out = await this.dispatchOutbound({
+          tenantId: tenant.id,
           to: updatedCustomer.phone,
           conversationId: conversation.id,
           text: handover.customerReply
@@ -558,12 +666,13 @@ class MessageProcessor {
         };
       }
 
-      // Send AI response (with interactive service list when customer explores services)
+      // Send AI response (with interactive service list for default tenant when exploring services)
       const out = await this.dispatchOutbound({
+        tenantId: tenant.id,
         to: updatedCustomer.phone,
         conversationId: conversation.id,
         text: aiResult.reply || FALLBACK_ERROR_MESSAGE,
-        interactiveMode: aiResult.show_service_list ? 'service_list' : 'text'
+        interactiveMode: isDefaultTenant && aiResult.show_service_list ? 'service_list' : 'text'
       });
       replies.push(out.saved.content);
 
@@ -575,8 +684,9 @@ class MessageProcessor {
         replies
       };
     } catch (err) {
-      logger.error({ err: err.message, conversationId: conversation.id }, 'Message processing failed');
+      logger.error({ tenantId: tenant.id, err: err.message, conversationId: conversation.id }, 'Message processing failed');
       const out = await this.dispatchOutbound({
+        tenantId: tenant.id,
         to: customer.phone,
         conversationId: conversation.id,
         text: FALLBACK_ERROR_MESSAGE
@@ -587,28 +697,30 @@ class MessageProcessor {
   }
 
   /**
-   * Records a manual outbound message sent directly by the WhatsApp owner (Eric) from their phone.
+   * Records a manual outbound message sent directly by the WhatsApp account owner from their phone.
    * Only tracks contacts who already have a conversation so random personal contacts aren't added.
-   * Pauses automation while Eric is actively chatting so the bot never interrupts mid-conversation.
+   * Pauses automation while the owner is actively chatting so the bot never interrupts mid-conversation.
    */
   async processOwnerMessage(ownerMsg) {
     if (!ownerMsg || !ownerMsg.to || !ownerMsg.text) {
       return { ignored: true, reason: 'empty_owner_message' };
     }
 
+    const tenantId = ownerMsg.tenantId || 'default';
+
     if (ownerMsg.waMessageId) {
-      const claimed = await this.db.claimWebhookMessageId(ownerMsg.waMessageId);
+      const claimed = await this.db.claimWebhookMessageId(ownerMsg.waMessageId, tenantId);
       if (!claimed) {
         return { duplicate: true, ignored: true };
       }
     }
 
-    const customer = await this.db.getCustomerByWaId(ownerMsg.waId || ownerMsg.to);
+    const customer = await this.db.getCustomerByWaId(ownerMsg.waId || ownerMsg.to, tenantId);
     if (!customer) {
       return { ignored: true, reason: 'no_existing_customer' };
     }
 
-    const conversation = await this.db.getOrCreateConversation(customer.id);
+    const conversation = await this.db.getOrCreateConversation(customer.id, tenantId);
     await this.db.saveMessage({
       conversationId: conversation.id,
       waMessageId: ownerMsg.waMessageId,
@@ -627,7 +739,7 @@ class MessageProcessor {
     }
 
     logger.info(
-      { conversationId: conversation.id, customerPhone: customer.phone },
+      { tenantId, conversationId: conversation.id, customerPhone: customer.phone },
       'Recorded manual owner WhatsApp message in conversation history'
     );
 

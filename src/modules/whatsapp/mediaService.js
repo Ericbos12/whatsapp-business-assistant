@@ -13,13 +13,14 @@ class MediaService {
    * Transcribes an incoming WhatsApp voice/audio message using OpenAI Whisper or Gemini.
    * Returns { transcript, error } without crashing the main message flow.
    */
-  async transcribeAudio(media) {
+  async transcribeAudio(media, { whatsappClient = null } = {}) {
     const env = getEnv();
+    const client = whatsappClient || this.whatsappClient;
     if (!media?.id) {
       return { transcript: null, error: 'Missing media ID' };
     }
 
-    if (!this.whatsappClient?.isConfigured()) {
+    if (!client?.isConfigured()) {
       return { transcript: null, error: 'WhatsApp Cloud API media fetch not configured' };
     }
 
@@ -27,14 +28,14 @@ class MediaService {
       let buffer;
       let mimeType = media.mimeType || 'audio/ogg';
 
-      if (media.rawMessage && typeof this.whatsappClient?.downloadBaileysMediaBuffer === 'function') {
-        buffer = await this.whatsappClient.downloadBaileysMediaBuffer(media.rawMessage);
+      if (media.rawMessage && typeof client?.downloadBaileysMediaBuffer === 'function') {
+        buffer = await client.downloadBaileysMediaBuffer(media.rawMessage);
       } else {
-        const meta = await this.whatsappClient.getMediaMetadata(media.id);
+        const meta = await client.getMediaMetadata(media.id);
         if (!meta?.url) {
           return { transcript: null, error: 'Media download URL unavailable' };
         }
-        buffer = await this.whatsappClient.downloadMediaBuffer(meta.url);
+        buffer = await client.downloadMediaBuffer(meta.url);
         mimeType = media.mimeType || meta.mime_type || 'audio/ogg';
       }
 

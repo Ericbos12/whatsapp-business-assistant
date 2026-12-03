@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WhatsApp Business Assistant — Admin Portal</title>
+  <title>WhatsApp Business Assistant — Multi-Client Admin Portal</title>
   <link rel="stylesheet" href="/admin/styles.css" />
 </head>
 <body>
@@ -11,17 +11,22 @@
     <div class="brand">
       <span class="dot"></span>
       <div>
-        <h1>WhatsApp Business Assistant</h1>
-        <p class="subtitle">Developer Operations & Lead Management</p>
+        <h1 id="portalTitle">WhatsApp Business Assistant</h1>
+        <p id="portalSubtitle" class="subtitle">Multi-Client Operations & Lead Management</p>
       </div>
     </div>
     <div class="topbar-actions">
+      <label id="tenantSwitcherBox" class="auth-box hidden">
+        <span>Active Bot</span>
+        <select id="tenantSelect"></select>
+      </label>
+      <span id="roleBadge" class="badge hidden"></span>
       <label class="auth-box">
-        <span>Admin Key</span>
-        <input id="adminKeyInput" type="password" placeholder="Enter ADMIN_API_KEY" />
+        <span>Access Key</span>
+        <input id="adminKeyInput" type="password" placeholder="Master or Client Bot Key" />
         <button id="saveKeyBtn" class="btn btn-primary">Connect</button>
       </label>
-      <button id="globalPauseBtn" class="btn btn-warning">Pause All AI</button>
+      <button id="globalPauseBtn" class="btn btn-warning">Pause Bot AI</button>
       <button id="refreshBtn" class="btn">Refresh</button>
     </div>
   </header>
@@ -36,13 +41,68 @@
     </section>
 
     <nav class="tabs">
+      <button id="tabBtnClients" class="tab hidden" data-tab="clients">Client Bots</button>
       <button class="tab active" data-tab="conversations">Conversations</button>
       <button class="tab" data-tab="leads">Leads & Enquiries</button>
       <button class="tab" data-tab="knowledge">Services & Knowledge Base</button>
-      <button class="tab" data-tab="whatsapp">WhatsApp Link</button>
+      <button class="tab" data-tab="whatsapp">WhatsApp Link & Bot Settings</button>
     </nav>
 
     <div id="statusBanner" class="banner hidden"></div>
+
+    <!-- CLIENT BOTS TAB (MASTER ADMIN ONLY) -->
+    <section id="tab-clients" class="panel grid-2 hidden">
+      <div class="card">
+        <div class="card-header">
+          <h2>All Client Bots</h2>
+          <span id="clientCountBadge" class="badge">0 bots</span>
+        </div>
+        <div id="newClientKeyBox" class="summary-box hidden"></div>
+        <div id="tenantsList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Add New Client Bot</h2>
+        </div>
+        <form id="createTenantForm" class="stack-form">
+          <label>Business Name *
+            <input id="newTenantName" type="text" placeholder="e.g. Glow Dental Clinic" required />
+          </label>
+          <label>Bot ID / Slug (optional)
+            <input id="newTenantId" type="text" placeholder="Auto-generated if blank (e.g. glow-dental)" />
+          </label>
+          <div class="grid-form-2">
+            <label>Owner / Contact Name *
+              <input id="newTenantOwner" type="text" placeholder="e.g. Dr. Mensah" required />
+            </label>
+            <label>WhatsApp Number to Link
+              <input id="newTenantPairingPhone" type="text" placeholder="e.g. 233241234567" />
+            </label>
+          </div>
+          <label>Business Type / Role
+            <input id="newTenantRole" type="text" placeholder="e.g. dental clinic offering cleanings, checkups & braces" />
+          </label>
+          <label>Handover Alert WhatsApp Number (defaults to bot number)
+            <input id="newTenantHandoverPhone" type="text" placeholder="e.g. 233241234567" />
+          </label>
+          <label>Custom Welcome Message (optional)
+            <textarea id="newTenantWelcome" rows="3" placeholder="Leave blank to use a clean automatic welcome message with the business name..."></textarea>
+          </label>
+          <label>Custom AI Instructions / Rules (optional)
+            <textarea id="newTenantInstructions" rows="3" placeholder="e.g. Always ask for preferred appointment date and branch location."></textarea>
+          </label>
+          <label class="checkbox-label">
+            <input id="newTenantScreening" type="checkbox" />
+            Enable "Business vs. Something Else" personal-chat screening
+          </label>
+          <div class="inline-actions">
+            <button type="submit" class="btn btn-primary">Create Client Bot</button>
+            <button type="reset" class="btn">Clear</button>
+          </div>
+        </form>
+      </div>
+    </section>
 
     <!-- CONVERSATIONS TAB -->
     <section id="tab-conversations" class="panel grid-2">
@@ -70,7 +130,7 @@
         <div id="activeConvSummary" class="summary-box hidden"></div>
         <div id="messageThread" class="thread"></div>
         <form id="manualReplyForm" class="reply-form hidden">
-          <input id="manualReplyInput" type="text" placeholder="Type a manual reply as the developer (pauses AI for this chat)..." required />
+          <input id="manualReplyInput" type="text" placeholder="Type a manual reply (pauses AI for this chat)..." required />
           <button type="submit" class="btn btn-primary">Send Reply</button>
         </form>
       </div>
@@ -115,7 +175,7 @@
         </div>
         <form id="kbForm" class="stack-form">
           <label>Slug (unique ID)
-            <input id="kbSlug" type="text" placeholder="e.g. service-mobile-apps" required />
+            <input id="kbSlug" type="text" placeholder="e.g. service-teeth-whitening" required />
           </label>
           <label>Category
             <select id="kbCategory">
@@ -142,11 +202,12 @@
         </form>
       </div>
     </section>
-    <!-- WHATSAPP LINK TAB -->
-    <section id="tab-whatsapp" class="panel hidden">
+
+    <!-- WHATSAPP LINK & BOT SETTINGS TAB -->
+    <section id="tab-whatsapp" class="panel stack-gap hidden">
       <div class="card">
         <div class="card-header">
-          <h2>WhatsApp Connection (24/7 Cloud Linking)</h2>
+          <h2 id="waCardTitle">WhatsApp Connection (8-Digit Pairing Code)</h2>
           <span id="waStatusBadge" class="badge">Checking...</span>
         </div>
         <p id="waStorageInfo" class="muted">Session storage: checking...</p>
@@ -156,7 +217,51 @@
           <button type="submit" class="btn btn-primary">Get Fresh Pairing Code</button>
           <button type="button" id="waResetBtn" class="btn btn-danger">Reset Session</button>
         </form>
-        <p class="muted">On your phone: WhatsApp → Linked Devices → Link a Device → Link with phone number instead.</p>
+        <p class="muted">On the client's phone: WhatsApp → Linked Devices → Link a Device → Link with phone number instead.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Active Bot Profile & Behavior</h2>
+          <span id="profileTenantIdBadge" class="badge">default</span>
+        </div>
+        <form id="botProfileForm" class="stack-form">
+          <div class="grid-form-2">
+            <label>Business Name
+              <input id="profName" type="text" required />
+            </label>
+            <label>Owner / Contact Name
+              <input id="profOwner" type="text" required />
+            </label>
+          </div>
+          <label>Business Type / Role
+            <input id="profRole" type="text" />
+          </label>
+          <div class="grid-form-2">
+            <label>Handover Alert WhatsApp Number
+              <input id="profHandoverPhone" type="text" placeholder="e.g. 233200572859" />
+            </label>
+            <label>Handover Alert Email (optional)
+              <input id="profEmail" type="email" placeholder="owner@business.com" />
+            </label>
+          </div>
+          <label>Handover Webhook URL (optional)
+            <input id="profWebhook" type="url" placeholder="https://hooks.slack.com/..." />
+          </label>
+          <label>Custom Welcome Message (optional)
+            <textarea id="profWelcome" rows="3" placeholder="Leave blank for automatic welcome message"></textarea>
+          </label>
+          <label>Custom AI Instructions (optional)
+            <textarea id="profInstructions" rows="3" placeholder="Extra rules, tone, or lead capture instructions for this bot"></textarea>
+          </label>
+          <label class="checkbox-label">
+            <input id="profScreening" type="checkbox" />
+            Enable "Business vs. Something Else" personal-chat screening
+          </label>
+          <div class="inline-actions">
+            <button type="submit" class="btn btn-primary">Save Bot Settings</button>
+          </div>
+        </form>
       </div>
     </section>
   </main>

@@ -5,6 +5,7 @@ const { getEnv } = require('./config/env');
 const { createGeneralRateLimiter } = require('./middleware/rateLimiter');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const { WhatsAppClient } = require('./modules/whatsapp/whatsappClient');
+const { BaileysSessionManager } = require('./modules/whatsapp/baileysManager');
 const { MediaService } = require('./modules/whatsapp/mediaService');
 const { AIService } = require('./modules/ai/aiService');
 const { NotificationService } = require('./modules/notification/notificationService');
@@ -20,6 +21,7 @@ const { createAdminRouter } = require('./modules/admin/adminRoutes');
 function createApp({
   db,
   whatsappClient = new WhatsAppClient(),
+  whatsappManager = null,
   aiService = new AIService(),
   notificationService = null,
   mediaService = null
@@ -28,15 +30,38 @@ function createApp({
     throw new Error('createApp requires a database store instance');
   }
 
+  const resolvedManager =
+    whatsappManager ||
+    new BaileysSessionManager({
+      db,
+      defaultClient: whatsappClient,
+      autoStartSockets: false
+    });
+
   const resolvedMedia = mediaService || new MediaService({ whatsappClient });
-  const resolvedNotification = notificationService || new NotificationService({ whatsappClient });
+  const resolvedNotification =
+    notificationService ||
+    new NotificationService({
+      whatsappClient,
+      whatsappManager: resolvedManager
+    });
   const handoverService = new HandoverService({ db, notificationService: resolvedNotification });
   const messageProcessor = new MessageProcessor({
     db,
     aiService,
     handoverService,
     whatsappClient,
+    whatsappManager: resolvedManager,
     mediaService: resolvedMedia
+  });
+
+  resolvedManager.setHandlers({
+    onIncomingMessage: async (incoming) => {
+      await messageProcessor.processIncomingMessage(incoming);
+    },
+    onOwnerMessage: async (ownerMsg) => {
+      await messageProcessor.processOwnerMessage(ownerMsg);
+    }
   });
 
   const app = express();
@@ -71,13 +96,21 @@ function createApp({
     try {
       const env = getEnv();
       await db.ping();
-      const stats = await db.getDashboardStats();
+      const [stats, tenants] = await Promise.all([
+        db.getDashboardStats(null),
+        typeof db.listTenants === 'function' ? db.listTenants() : Promise.resolve([])
+      ]);
+      const statuses = resolvedManager.getAllStatuses();
+      const connectedBots = Object.values(statuses).filter((s) => s.connected).length;
       res.json({
         status: 'ok',
         service: 'whatsapp-business-assistant',
+        multiTenant: true,
         storageMode: db.mode,
         aiProvider: env.aiProvider,
-        whatsappConfigured: whatsappClient.isConfigured(),
+        whatsappConfigured: resolvedManager.isConfigured('default'),
+        totalTenants: tenants.length || 1,
+        connectedBots,
         stats
       });
     } catch (err) {
@@ -85,11 +118,15 @@ function createApp({
     }
   });
 
-  // Official Meta WhatsApp Cloud API webhook routes
+  // Official Meta WhatsApp Cloud API webhook routes (routes to default tenant)
   app.use('/webhook', createWebhookRouter({ messageProcessor }));
 
-  // Authenticated Admin REST API (rate limited)
-  app.use('/api/admin', createGeneralRateLimiter(), createAdminRouter({ db, whatsappClient }));
+  // Authenticated Admin REST API (rate limited; supports Master Admin + Scoped Client Bot keys)
+  app.use(
+    '/api/admin',
+    createGeneralRateLimiter(),
+    createAdminRouter({ db, whatsappClient, whatsappManager: resolvedManager })
+  );
 
   // Serve Admin Web Dashboard static files
   const adminPublicDir = path.resolve(__dirname, 'public/admin');
@@ -103,6 +140,7 @@ function createApp({
     services: {
       db,
       whatsappClient,
+      whatsappManager: resolvedManager,
       aiService,
       notificationService: resolvedNotification,
       handoverService,

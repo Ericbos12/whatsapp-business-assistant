@@ -1,32 +1,58 @@
 const crypto = require('crypto');
 const { DEFAULT_KNOWLEDGE_BASE } = require('../config/constants');
-const { normalizePhone, cleanText, sanitizeStringArray } = require('../utils/sanitize');
+const { normalizePhone, cleanText, sanitizeStringArray, slugifyTenantId } = require('../utils/sanitize');
+
+function generateTenantApiKey() {
+  return `bot_${crypto.randomBytes(20).toString('hex')}`;
+}
 
 /**
- * In-memory implementation matching PostgresStore's exact async interface.
+ * In-memory multi-tenant implementation matching PostgresStore's exact async interface.
  * Used for automated tests and optional STORAGE_MODE=memory local runs.
  */
 class MemoryStore {
   constructor() {
     this.mode = 'memory';
+    this.tenants = new Map();
     this.customers = new Map();
     this.conversations = new Map();
     this.messages = [];
-    this.processedWebhooks = new Map();
+    this.processedWebhooks = new Map(); // keyed by `${tenantId}:${waMessageId}`
     this.leads = new Map(); // keyed by conversationId
     this.handoverEvents = new Map();
-    this.knowledgeBase = new Map();
+    this.knowledgeBase = new Map(); // keyed by `${tenantId}:${slug}`
     this.settings = new Map([
       ['global_automation_paused', false],
       ['business_name', 'Software Engineering & AI Solutions'],
       ['developer_title', 'Software Engineer & AI Solutions Developer']
     ]);
 
+    const now = new Date().toISOString();
+    this.tenants.set('default', {
+      id: 'default',
+      name: 'Software Engineering & AI Solutions',
+      owner_name: 'Eric',
+      bot_role: 'software engineer and IT solutions developer',
+      pairing_phone: null,
+      handover_phone: null,
+      notification_webhook_url: null,
+      notification_email: null,
+      welcome_message: null,
+      system_instructions: null,
+      purpose_screening_enabled: true,
+      automation_paused: false,
+      admin_api_key: generateTenantApiKey(),
+      is_active: true,
+      created_at: now,
+      updated_at: now
+    });
+
     for (const item of DEFAULT_KNOWLEDGE_BASE) {
-      this.knowledgeBase.set(item.slug, {
+      this.knowledgeBase.set(`default:${item.slug}`, {
         id: crypto.randomUUID(),
+        tenant_id: 'default',
         ...item,
-        updated_at: new Date().toISOString()
+        updated_at: now
       });
     }
   }
@@ -36,21 +62,188 @@ class MemoryStore {
     return true;
   }
 
-  async claimWebhookMessageId(waMessageId) {
-    if (!waMessageId) return true;
-    if (this.processedWebhooks.has(waMessageId)) return false;
-    this.processedWebhooks.set(waMessageId, new Date().toISOString());
+  // --- Tenants ---
+
+  async listTenants({ activeOnly = false } = {}) {
+    let rows = Array.from(this.tenants.values());
+    if (activeOnly) rows = rows.filter((t) => t.is_active);
+    rows.sort((a, b) => {
+      if (a.id === 'default') return -1;
+      if (b.id === 'default') return 1;
+      return new Date(a.created_at) - new Date(b.created_at);
+    });
+    return rows.map((t) => ({ ...t }));
+  }
+
+  async getTenantById(tenantId = 'default') {
+    const t = this.tenants.get(tenantId || 'default');
+    return t ? { ...t } : null;
+  }
+
+  async getTenantByAdminKey(adminApiKey) {
+    if (!adminApiKey) return null;
+    const target = String(adminApiKey).trim();
+    for (const t of this.tenants.values()) {
+      if (t.is_active && t.admin_api_key === target) return { ...t };
+    }
+    return null;
+  }
+
+  async createTenant({
+    id,
+    name,
+    owner_name = 'Business Owner',
+    bot_role = 'business customer support and enquiry assistant',
+    pairing_phone = null,
+    handover_phone = null,
+    notification_webhook_url = null,
+    notification_email = null,
+    welcome_message = null,
+    system_instructions = null,
+    purpose_screening_enabled = false,
+    is_active = true,
+    admin_api_key = null
+  }) {
+    const cleanName = cleanText(name, 120);
+    if (!cleanName) throw new Error('Business name is required');
+
+    const slug = slugifyTenantId(id || cleanName);
+    if (!slug) throw new Error('A valid bot ID or business name is required');
+    if (this.tenants.has(slug)) {
+      throw new Error(`A client bot with ID "${slug}" already exists`);
+    }
+
+    const cleanPairing = normalizePhone(pairing_phone) || null;
+    const cleanHandover = normalizePhone(handover_phone) || cleanPairing || null;
+    const now = new Date().toISOString();
+
+    const tenant = {
+      id: slug,
+      name: cleanName,
+      owner_name: cleanText(owner_name, 100) || 'Business Owner',
+      bot_role: cleanText(bot_role, 240) || 'business customer support and enquiry assistant',
+      pairing_phone: cleanPairing,
+      handover_phone: cleanHandover,
+      notification_webhook_url: cleanText(notification_webhook_url, 500) || null,
+      notification_email: cleanText(notification_email, 254) || null,
+      welcome_message: cleanText(welcome_message, 2000) || null,
+      system_instructions: cleanText(system_instructions, 4000) || null,
+      purpose_screening_enabled: Boolean(purpose_screening_enabled),
+      automation_paused: false,
+      admin_api_key: cleanText(admin_api_key, 120) || generateTenantApiKey(),
+      is_active: Boolean(is_active),
+      created_at: now,
+      updated_at: now
+    };
+    this.tenants.set(slug, tenant);
+
+    if (slug !== 'default') {
+      await this.upsertKnowledgeItem({
+        tenantId: slug,
+        slug: 'business-overview',
+        category: 'business_info',
+        title: `${tenant.name} — Business Overview`,
+        content: `${tenant.name} (${tenant.bot_role}). Edit this knowledge base entry in the Admin Portal to add your services, pricing, opening hours, and FAQs.`,
+        is_active: true,
+        sort_order: 1
+      });
+    }
+
+    return { ...tenant };
+  }
+
+  async updateTenant(tenantId, patch = {}) {
+    const tenant = this.tenants.get(tenantId);
+    if (!tenant) return null;
+
+    if (patch.name !== undefined) tenant.name = cleanText(patch.name, 120) || tenant.name;
+    if (patch.owner_name !== undefined) tenant.owner_name = cleanText(patch.owner_name, 100) || tenant.owner_name;
+    if (patch.bot_role !== undefined) tenant.bot_role = cleanText(patch.bot_role, 240) || tenant.bot_role;
+    if (patch.pairing_phone !== undefined) tenant.pairing_phone = normalizePhone(patch.pairing_phone) || null;
+    if (patch.handover_phone !== undefined) tenant.handover_phone = normalizePhone(patch.handover_phone) || null;
+    if (patch.notification_webhook_url !== undefined) {
+      tenant.notification_webhook_url = cleanText(patch.notification_webhook_url, 500) || null;
+    }
+    if (patch.notification_email !== undefined) {
+      tenant.notification_email = cleanText(patch.notification_email, 254) || null;
+    }
+    if (patch.welcome_message !== undefined) tenant.welcome_message = cleanText(patch.welcome_message, 2000) || null;
+    if (patch.system_instructions !== undefined) {
+      tenant.system_instructions = cleanText(patch.system_instructions, 4000) || null;
+    }
+    if (patch.purpose_screening_enabled !== undefined) {
+      tenant.purpose_screening_enabled = Boolean(patch.purpose_screening_enabled);
+    }
+    if (patch.automation_paused !== undefined) {
+      tenant.automation_paused = Boolean(patch.automation_paused);
+    }
+    if (patch.is_active !== undefined) {
+      tenant.is_active = Boolean(patch.is_active);
+    }
+    tenant.updated_at = new Date().toISOString();
+    return { ...tenant };
+  }
+
+  async rotateTenantAdminKey(tenantId) {
+    const tenant = this.tenants.get(tenantId);
+    if (!tenant) return null;
+    tenant.admin_api_key = generateTenantApiKey();
+    tenant.updated_at = new Date().toISOString();
+    return { ...tenant };
+  }
+
+  async deleteTenant(tenantId) {
+    if (!tenantId || tenantId === 'default') {
+      throw new Error('The primary default bot cannot be deleted');
+    }
+    if (!this.tenants.has(tenantId)) return false;
+    this.tenants.delete(tenantId);
+
+    for (const [id, cu] of this.customers.entries()) {
+      if (cu.tenant_id === tenantId) this.customers.delete(id);
+    }
+    const convIds = new Set();
+    for (const [id, conv] of this.conversations.entries()) {
+      if (conv.tenant_id === tenantId) {
+        convIds.add(id);
+        this.conversations.delete(id);
+        this.leads.delete(id);
+      }
+    }
+    this.messages = this.messages.filter((m) => !convIds.has(m.conversation_id));
+    for (const [id, ev] of this.handoverEvents.entries()) {
+      if (ev.tenant_id === tenantId) this.handoverEvents.delete(id);
+    }
+    for (const key of Array.from(this.knowledgeBase.keys())) {
+      if (key.startsWith(`${tenantId}:`)) this.knowledgeBase.delete(key);
+    }
+    for (const key of Array.from(this.processedWebhooks.keys())) {
+      if (key.startsWith(`${tenantId}:`)) this.processedWebhooks.delete(key);
+    }
     return true;
   }
 
-  async upsertCustomer({ waId, phone, name }) {
+  // --- Webhook Deduplication ---
+
+  async claimWebhookMessageId(waMessageId, tenantId = 'default') {
+    if (!waMessageId) return true;
+    const key = `${tenantId || 'default'}:${waMessageId}`;
+    if (this.processedWebhooks.has(key)) return false;
+    this.processedWebhooks.set(key, new Date().toISOString());
+    return true;
+  }
+
+  // --- Customers ---
+
+  async upsertCustomer({ tenantId = 'default', waId, phone, name }) {
+    const tid = tenantId || 'default';
     const cleanWaId = normalizePhone(waId || phone);
     const cleanPhone = normalizePhone(phone || waId);
     const cleanName = cleanText(name, 120) || null;
     const now = new Date().toISOString();
 
     for (const cu of this.customers.values()) {
-      if (cu.wa_id === cleanWaId) {
+      if (cu.tenant_id === tid && cu.wa_id === cleanWaId) {
         cu.phone = cleanPhone;
         if (!cu.name && cleanName) cu.name = cleanName;
         cu.last_seen_at = now;
@@ -61,6 +254,7 @@ class MemoryStore {
 
     const cu = {
       id: crypto.randomUUID(),
+      tenant_id: tid,
       wa_id: cleanWaId,
       phone: cleanPhone,
       name: cleanName,
@@ -87,21 +281,26 @@ class MemoryStore {
     return { ...cu };
   }
 
-  async getCustomerById(customerId) {
+  async getCustomerById(customerId, tenantId = null) {
     const cu = this.customers.get(customerId);
-    return cu ? { ...cu } : null;
+    if (!cu) return null;
+    if (tenantId && cu.tenant_id !== tenantId) return null;
+    return { ...cu };
   }
 
-  async getCustomerByWaId(waId) {
+  async getCustomerByWaId(waId, tenantId = 'default') {
+    const tid = tenantId || 'default';
     const target = normalizePhone(waId);
     for (const cu of this.customers.values()) {
-      if (cu.wa_id === target) return { ...cu };
+      if (cu.tenant_id === tid && cu.wa_id === target) return { ...cu };
     }
     return null;
   }
 
-  async deleteCustomerData(customerId) {
-    if (!this.customers.has(customerId)) return false;
+  async deleteCustomerData(customerId, tenantId = null) {
+    const cu = this.customers.get(customerId);
+    if (!cu) return false;
+    if (tenantId && cu.tenant_id !== tenantId) return false;
     this.customers.delete(customerId);
     const convIds = [];
     for (const [id, conv] of this.conversations.entries()) {
@@ -118,15 +317,19 @@ class MemoryStore {
     return true;
   }
 
-  async getOrCreateConversation(customerId) {
+  // --- Conversations ---
+
+  async getOrCreateConversation(customerId, tenantId = 'default') {
+    const tid = tenantId || 'default';
     const existing = Array.from(this.conversations.values())
-      .filter((c) => c.customer_id === customerId)
+      .filter((c) => c.customer_id === customerId && c.tenant_id === tid)
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
     if (existing) return { ...existing };
 
     const now = new Date().toISOString();
     const conv = {
       id: crypto.randomUUID(),
+      tenant_id: tid,
       customer_id: customerId,
       status: 'open',
       automation_paused: false,
@@ -145,9 +348,10 @@ class MemoryStore {
     return { ...conv };
   }
 
-  async getConversationById(conversationId) {
+  async getConversationById(conversationId, tenantId = null) {
     const conv = this.conversations.get(conversationId);
     if (!conv) return null;
+    if (tenantId && conv.tenant_id !== tenantId) return null;
     const cu = this.customers.get(conv.customer_id) || {};
     return {
       ...conv,
@@ -160,15 +364,19 @@ class MemoryStore {
     };
   }
 
-  async updateConversation(conversationId, patch = {}) {
+  async updateConversation(conversationId, patch = {}, tenantId = null) {
     const conv = this.conversations.get(conversationId);
     if (!conv) return null;
+    if (tenantId && conv.tenant_id !== tenantId) return null;
     Object.assign(conv, patch, { updated_at: new Date().toISOString() });
-    return this.getConversationById(conversationId);
+    return this.getConversationById(conversationId, tenantId);
   }
 
-  async listConversations({ status, needsHuman, limit = 50, offset = 0 } = {}) {
-    let rows = Array.from(this.conversations.values()).map((c) => {
+  async listConversations({ tenantId = 'default', status, needsHuman, limit = 50, offset = 0 } = {}) {
+    let rows = Array.from(this.conversations.values());
+    if (tenantId) rows = rows.filter((c) => c.tenant_id === tenantId);
+
+    rows = rows.map((c) => {
       const cu = this.customers.get(c.customer_id) || {};
       const lead = this.leads.get(c.id) || {};
       const convMsgs = this.messages.filter((m) => m.conversation_id === c.id);
@@ -196,6 +404,8 @@ class MemoryStore {
     rows.sort((a, b) => new Date(b.last_message_at) - new Date(a.last_message_at));
     return rows.slice(offset, offset + limit);
   }
+
+  // --- Messages ---
 
   async saveMessage({
     conversationId,
@@ -259,12 +469,15 @@ class MemoryStore {
     return true;
   }
 
+  // --- Leads ---
+
   async getLeadByConversationId(conversationId) {
     const lead = this.leads.get(conversationId);
     return lead ? { ...lead, features: [...(lead.features || [])] } : null;
   }
 
-  async upsertLead(conversationId, customerId, patch = {}) {
+  async upsertLead(conversationId, customerId, patch = {}, tenantId = 'default') {
+    const tid = tenantId || 'default';
     const existing = this.leads.get(conversationId);
     const now = new Date().toISOString();
     const mergedFeatures = sanitizeStringArray([
@@ -274,6 +487,7 @@ class MemoryStore {
 
     const next = {
       id: existing?.id || crypto.randomUUID(),
+      tenant_id: existing?.tenant_id || tid,
       customer_id: customerId,
       conversation_id: conversationId,
       service_category: patch.service_category ?? existing?.service_category ?? null,
@@ -302,8 +516,11 @@ class MemoryStore {
     return { ...next, features: [...next.features] };
   }
 
-  async listLeads({ status, limit = 100 } = {}) {
-    let rows = Array.from(this.leads.values()).map((l) => {
+  async listLeads({ tenantId = 'default', status, limit = 100 } = {}) {
+    let rows = Array.from(this.leads.values());
+    if (tenantId) rows = rows.filter((l) => l.tenant_id === tenantId);
+
+    rows = rows.map((l) => {
       const cu = this.customers.get(l.customer_id) || {};
       const c = this.conversations.get(l.conversation_id) || {};
       return {
@@ -322,9 +539,9 @@ class MemoryStore {
     return rows.slice(0, limit);
   }
 
-  async updateLeadById(leadId, patch = {}) {
+  async updateLeadById(leadId, patch = {}, tenantId = null) {
     for (const lead of this.leads.values()) {
-      if (lead.id === leadId) {
+      if (lead.id === leadId && (!tenantId || lead.tenant_id === tenantId)) {
         Object.assign(lead, patch, { updated_at: new Date().toISOString() });
         return { ...lead };
       }
@@ -332,7 +549,10 @@ class MemoryStore {
     return null;
   }
 
+  // --- Handover Events ---
+
   async createHandoverEvent({
+    tenantId = 'default',
     conversationId,
     customerId,
     reason,
@@ -342,6 +562,7 @@ class MemoryStore {
   }) {
     const ev = {
       id: crypto.randomUUID(),
+      tenant_id: tenantId || 'default',
       conversation_id: conversationId,
       customer_id: customerId,
       reason: cleanText(reason, 500),
@@ -356,8 +577,11 @@ class MemoryStore {
     return { ...ev };
   }
 
-  async listHandoverEvents({ onlyUnresolved = false } = {}) {
-    let rows = Array.from(this.handoverEvents.values()).map((h) => {
+  async listHandoverEvents({ tenantId = 'default', onlyUnresolved = false } = {}) {
+    let rows = Array.from(this.handoverEvents.values());
+    if (tenantId) rows = rows.filter((h) => h.tenant_id === tenantId);
+
+    rows = rows.map((h) => {
       const cu = this.customers.get(h.customer_id) || {};
       const c = this.conversations.get(h.conversation_id) || {};
       return {
@@ -372,9 +596,10 @@ class MemoryStore {
     return rows;
   }
 
-  async resolveHandoverEvent(eventId) {
+  async resolveHandoverEvent(eventId, tenantId = null) {
     const ev = this.handoverEvents.get(eventId);
     if (!ev) return null;
+    if (tenantId && ev.tenant_id !== tenantId) return null;
     ev.resolved = true;
     ev.resolved_at = new Date().toISOString();
     return { ...ev };
@@ -393,20 +618,34 @@ class MemoryStore {
     return count;
   }
 
-  async listKnowledgeBase({ activeOnly = false } = {}) {
-    let rows = Array.from(this.knowledgeBase.values());
+  // --- Knowledge Base ---
+
+  async listKnowledgeBase({ tenantId = 'default', activeOnly = false } = {}) {
+    const tid = tenantId || 'default';
+    let rows = Array.from(this.knowledgeBase.values()).filter((r) => r.tenant_id === tid);
     if (activeOnly) rows = rows.filter((r) => r.is_active);
     rows.sort((a, b) => (a.sort_order - b.sort_order) || a.title.localeCompare(b.title));
     return rows.map((r) => ({ ...r }));
   }
 
-  async upsertKnowledgeItem({ slug, category, title, content, is_active = true, sort_order = 50 }) {
+  async upsertKnowledgeItem({
+    tenantId = 'default',
+    slug,
+    category,
+    title,
+    content,
+    is_active = true,
+    sort_order = 50
+  }) {
+    const tid = tenantId || 'default';
     const cleanSlug = cleanText(slug, 100)
       .toLowerCase()
       .replace(/[^a-z0-9-_]/g, '-');
-    const existing = this.knowledgeBase.get(cleanSlug);
+    const mapKey = `${tid}:${cleanSlug}`;
+    const existing = this.knowledgeBase.get(mapKey);
     const item = {
       id: existing?.id || crypto.randomUUID(),
+      tenant_id: tid,
       slug: cleanSlug,
       category: cleanText(category, 40),
       title: cleanText(title, 160),
@@ -415,13 +654,15 @@ class MemoryStore {
       sort_order: Number(sort_order) || 50,
       updated_at: new Date().toISOString()
     };
-    this.knowledgeBase.set(cleanSlug, item);
+    this.knowledgeBase.set(mapKey, item);
     return { ...item };
   }
 
-  async deleteKnowledgeItem(slug) {
-    return this.knowledgeBase.delete(slug);
+  async deleteKnowledgeItem(slug, tenantId = 'default') {
+    return this.knowledgeBase.delete(`${tenantId || 'default'}:${slug}`);
   }
+
+  // --- Assistant Settings ---
 
   async getSetting(key, fallback = null) {
     return this.settings.has(key) ? this.settings.get(key) : fallback;
@@ -435,6 +676,8 @@ class MemoryStore {
   async getAllSettings() {
     return Object.fromEntries(this.settings.entries());
   }
+
+  // --- Data Retention & Stats ---
 
   async purgeExpiredData(retentionDays = 90) {
     const cutoff = Date.now() - Math.max(Number(retentionDays) || 90, 1) * 86400000;
@@ -454,16 +697,29 @@ class MemoryStore {
     };
   }
 
-  async getDashboardStats() {
-    const conversations = Array.from(this.conversations.values());
+  async getDashboardStats(tenantId = 'default') {
+    const customers = tenantId
+      ? Array.from(this.customers.values()).filter((c) => c.tenant_id === tenantId)
+      : Array.from(this.customers.values());
+    const conversations = tenantId
+      ? Array.from(this.conversations.values()).filter((c) => c.tenant_id === tenantId)
+      : Array.from(this.conversations.values());
+    const convIds = new Set(conversations.map((c) => c.id));
+    const leads = tenantId
+      ? Array.from(this.leads.values()).filter((l) => l.tenant_id === tenantId)
+      : Array.from(this.leads.values());
+    const messages = tenantId
+      ? this.messages.filter((m) => convIds.has(m.conversation_id))
+      : this.messages;
+
     return {
-      totalCustomers: this.customers.size,
+      totalCustomers: customers.length,
       totalConversations: conversations.length,
       needsHumanAttention: conversations.filter(
         (c) => c.handover_requested || c.status === 'needs_human'
       ).length,
-      totalLeads: this.leads.size,
-      totalMessages: this.messages.length
+      totalLeads: leads.length,
+      totalMessages: messages.length
     };
   }
 }

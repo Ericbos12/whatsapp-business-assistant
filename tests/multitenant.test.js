@@ -1,0 +1,202 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { startTestServer, MockWhatsAppClient } = require('./helpers');
+
+test('Multi-tenant: create client bot, isolate conversations/KB/handover, and enforce scoped client auth', async () => {
+  const ctx = await startTestServer({
+    env: { DEVELOPER_WHATSAPP_NUMBER: '233200572859' }
+  });
+  const masterHeaders = {
+    'X-Admin-Key': 'test_admin_key_123',
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    // 1. Master admin creates a new client bot ("Glow Dental Clinic") with screening OFF
+    const createRes = await fetch(`${ctx.baseUrl}/api/admin/tenants`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({
+        name: 'Glow Dental Clinic',
+        owner_name: 'Dr. Mensah',
+        bot_role: 'dental clinic offering cleanings, whitening, and braces',
+        pairing_phone: '233249999000',
+        handover_phone: '233249999001',
+        purpose_screening_enabled: false
+      })
+    });
+    assert.equal(createRes.status, 201);
+    const { tenant: dental } = await createRes.json();
+    assert.equal(dental.id, 'glow-dental-clinic');
+    assert.ok(dental.admin_api_key.startsWith('bot_'));
+    assert.equal(dental.purpose_screening_enabled, false);
+
+    // Attach a mock WhatsApp client for the dental tenant
+    const dentalWaClient = new MockWhatsAppClient();
+    ctx.services.whatsappManager.setClient(dental.id, dentalWaClient);
+
+    // 2. Scoped client key can manage ONLY its own bot and cannot access master routes or default bot
+    const clientHeaders = {
+      'X-Admin-Key': dental.admin_api_key,
+      'Content-Type': 'application/json'
+    };
+
+    const meRes = await fetch(`${ctx.baseUrl}/api/admin/me`, { headers: clientHeaders });
+    assert.equal(meRes.status, 200);
+    const me = await meRes.json();
+    assert.equal(me.role, 'tenant');
+    assert.equal(me.tenantId, dental.id);
+    assert.equal(me.tenants.length, 1);
+
+    // Client key blocked from listing or creating tenants
+    const forbiddenTenants = await fetch(`${ctx.baseUrl}/api/admin/tenants`, { headers: clientHeaders });
+    assert.equal(forbiddenTenants.status, 403);
+
+    // Client adds a service to its own Knowledge Base (even if passing X-Tenant-Id: default, forced to own tenant!)
+    const kbRes = await fetch(`${ctx.baseUrl}/api/admin/knowledge/teeth-whitening`, {
+      method: 'PUT',
+      headers: { ...clientHeaders, 'X-Tenant-Id': 'default' },
+      body: JSON.stringify({
+        category: 'service',
+        title: 'Teeth Whitening',
+        content: 'Professional laser teeth whitening takes 45 minutes and starts at GHS 800.',
+        is_active: true
+      })
+    });
+    assert.equal(kbRes.status, 200);
+
+    // Verify default tenant KB did NOT receive teeth-whitening
+    const defaultKb = await (
+      await fetch(`${ctx.baseUrl}/api/admin/knowledge`, {
+        headers: { ...masterHeaders, 'X-Tenant-Id': 'default' }
+      })
+    ).json();
+    assert.ok(!defaultKb.items.some((i) => i.slug === 'teeth-whitening'));
+
+    // 3. Same customer phone messages BOTH default bot and dental bot -> fully isolated!
+    const sharedCustomerPhone = '233245550000';
+
+    // Default bot (screening ON) asks Business vs Something Else
+    const defaultReply = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'mt-default-1',
+      from: sharedCustomerPhone,
+      waId: sharedCustomerPhone,
+      senderName: 'Ama',
+      type: 'text',
+      text: 'Hi'
+    });
+    assert.equal(defaultReply.purposeStatus, 'pending');
+    assert.match(defaultReply.replies[0], /business purposes/i);
+
+    // Dental bot (screening OFF) immediately answers teeth whitening question from its own KB!
+    const dentalReply = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: dental.id,
+      waMessageId: 'mt-dental-1',
+      from: sharedCustomerPhone,
+      waId: sharedCustomerPhone,
+      senderName: 'Ama',
+      type: 'text',
+      text: 'Do you do teeth whitening?'
+    });
+    assert.equal(dentalReply.duplicate, false);
+    assert.match(dentalReply.replies[0], /GHS 800/);
+    assert.match(dentalReply.replies[0], /Dr\. Mensah/);
+    assert.doesNotMatch(dentalReply.replies[0], /Eric/i);
+    assert.equal(dentalWaClient.sentMessages.length, 1);
+    assert.equal(dentalWaClient.sentMessages[0].to, sharedCustomerPhone);
+
+    // 4. Handover on dental bot notifies Dr. Mensah's handover_phone via dentalWaClient (NOT Eric!)
+    const handoverReply = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: dental.id,
+      waMessageId: 'mt-dental-2',
+      from: sharedCustomerPhone,
+      waId: sharedCustomerPhone,
+      senderName: 'Ama',
+      type: 'text',
+      text: 'I want to speak with a human representative'
+    });
+    assert.equal(handoverReply.handover.notificationConfirmed, true);
+    assert.equal(handoverReply.handover.channel, 'whatsapp');
+    const dentalAlert = dentalWaClient.sentMessages.find((m) => m.to === '233249999001');
+    assert.ok(dentalAlert, 'Expected handover alert delivered to dental handover_phone');
+    assert.match(dentalAlert.body, /Glow Dental Clinic/);
+    assert.ok(
+      !ctx.whatsappClient.sentMessages.some((m) => m.to === '233200572859'),
+      'Default bot developer should not receive dental bot alerts'
+    );
+
+    // 5. Client can see only its own conversation (1) and cannot read default bot's conversation
+    const clientConvs = await (
+      await fetch(`${ctx.baseUrl}/api/admin/conversations?tenantId=default`, { headers: clientHeaders })
+    ).json();
+    assert.equal(clientConvs.tenantId, dental.id);
+    assert.equal(clientConvs.conversations.length, 1);
+
+    const defaultConvs = await (
+      await fetch(`${ctx.baseUrl}/api/admin/conversations`, {
+        headers: { ...masterHeaders, 'X-Tenant-Id': 'default' }
+      })
+    ).json();
+    const defaultConvId = defaultConvs.conversations[0].id;
+    const crossTenantFetch = await fetch(`${ctx.baseUrl}/api/admin/conversations/${defaultConvId}`, {
+      headers: clientHeaders
+    });
+    assert.equal(crossTenantFetch.status, 404);
+
+    // 6. Client can update its own bot profile (e.g. turn on screening)
+    const profRes = await fetch(`${ctx.baseUrl}/api/admin/bot-profile`, {
+      method: 'PATCH',
+      headers: clientHeaders,
+      body: JSON.stringify({ purpose_screening_enabled: true })
+    });
+    assert.equal(profRes.status, 200);
+    assert.equal((await profRes.json()).tenant.purpose_screening_enabled, true);
+
+    // New customer on dental bot now gets dental-branded screening prompt
+    const screenedReply = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: dental.id,
+      waMessageId: 'mt-dental-3',
+      from: '233245550099',
+      waId: '233245550099',
+      senderName: 'Kojo',
+      type: 'text',
+      text: 'Hello'
+    });
+    assert.equal(screenedReply.purposeStatus, 'pending');
+    assert.match(screenedReply.replies[0], /Glow Dental Clinic/);
+    assert.match(screenedReply.replies[0], /Dr\. Mensah/);
+
+    // 7. Rotate client API key -> old key rejected, new key works
+    const rotRes = await fetch(`${ctx.baseUrl}/api/admin/tenants/${dental.id}/rotate-key`, {
+      method: 'POST',
+      headers: masterHeaders
+    });
+    assert.equal(rotRes.status, 200);
+    const { tenant: rotated } = await rotRes.json();
+    assert.notEqual(rotated.admin_api_key, dental.admin_api_key);
+
+    const oldKeyRes = await fetch(`${ctx.baseUrl}/api/admin/overview`, { headers: clientHeaders });
+    assert.equal(oldKeyRes.status, 401);
+
+    const newKeyRes = await fetch(`${ctx.baseUrl}/api/admin/overview`, {
+      headers: { 'X-Admin-Key': rotated.admin_api_key }
+    });
+    assert.equal(newKeyRes.status, 200);
+
+    // 8. Cannot delete default bot, CAN delete client bot
+    const delDefault = await fetch(`${ctx.baseUrl}/api/admin/tenants/default`, {
+      method: 'DELETE',
+      headers: masterHeaders
+    });
+    assert.equal(delDefault.status, 400);
+
+    const delDental = await fetch(`${ctx.baseUrl}/api/admin/tenants/${dental.id}`, {
+      method: 'DELETE',
+      headers: masterHeaders
+    });
+    assert.equal(delDental.status, 200);
+  } finally {
+    await ctx.close();
+  }
+});

@@ -1,6 +1,9 @@
 (() => {
   const state = {
     adminKey: localStorage.getItem('wa_admin_key') || '',
+    role: 'master',
+    activeTenantId: localStorage.getItem('wa_active_tenant') || 'default',
+    tenants: [],
     globalPaused: false,
     activeConversationId: null,
     activeCustomerId: null,
@@ -8,6 +11,11 @@
   };
 
   const els = {
+    portalTitle: document.getElementById('portalTitle'),
+    portalSubtitle: document.getElementById('portalSubtitle'),
+    tenantSwitcherBox: document.getElementById('tenantSwitcherBox'),
+    tenantSelect: document.getElementById('tenantSelect'),
+    roleBadge: document.getElementById('roleBadge'),
     adminKeyInput: document.getElementById('adminKeyInput'),
     saveKeyBtn: document.getElementById('saveKeyBtn'),
     globalPauseBtn: document.getElementById('globalPauseBtn'),
@@ -18,6 +26,20 @@
     statNeedsHuman: document.getElementById('statNeedsHuman'),
     statLeads: document.getElementById('statLeads'),
     statMessages: document.getElementById('statMessages'),
+    tabBtnClients: document.getElementById('tabBtnClients'),
+    clientCountBadge: document.getElementById('clientCountBadge'),
+    newClientKeyBox: document.getElementById('newClientKeyBox'),
+    tenantsList: document.getElementById('tenantsList'),
+    createTenantForm: document.getElementById('createTenantForm'),
+    newTenantName: document.getElementById('newTenantName'),
+    newTenantId: document.getElementById('newTenantId'),
+    newTenantOwner: document.getElementById('newTenantOwner'),
+    newTenantPairingPhone: document.getElementById('newTenantPairingPhone'),
+    newTenantRole: document.getElementById('newTenantRole'),
+    newTenantHandoverPhone: document.getElementById('newTenantHandoverPhone'),
+    newTenantWelcome: document.getElementById('newTenantWelcome'),
+    newTenantInstructions: document.getElementById('newTenantInstructions'),
+    newTenantScreening: document.getElementById('newTenantScreening'),
     filterNeedsHuman: document.getElementById('filterNeedsHuman'),
     conversationList: document.getElementById('conversationList'),
     activeConvTitle: document.getElementById('activeConvTitle'),
@@ -39,12 +61,24 @@
     kbContent: document.getElementById('kbContent'),
     kbActive: document.getElementById('kbActive'),
     kbResetBtn: document.getElementById('kbResetBtn'),
+    waCardTitle: document.getElementById('waCardTitle'),
     waStatusBadge: document.getElementById('waStatusBadge'),
     waStorageInfo: document.getElementById('waStorageInfo'),
     waPairingDisplay: document.getElementById('waPairingDisplay'),
     waPairForm: document.getElementById('waPairForm'),
     waPhoneInput: document.getElementById('waPhoneInput'),
-    waResetBtn: document.getElementById('waResetBtn')
+    waResetBtn: document.getElementById('waResetBtn'),
+    profileTenantIdBadge: document.getElementById('profileTenantIdBadge'),
+    botProfileForm: document.getElementById('botProfileForm'),
+    profName: document.getElementById('profName'),
+    profOwner: document.getElementById('profOwner'),
+    profRole: document.getElementById('profRole'),
+    profHandoverPhone: document.getElementById('profHandoverPhone'),
+    profEmail: document.getElementById('profEmail'),
+    profWebhook: document.getElementById('profWebhook'),
+    profWelcome: document.getElementById('profWelcome'),
+    profInstructions: document.getElementById('profInstructions'),
+    profScreening: document.getElementById('profScreening')
   };
 
   els.adminKeyInput.value = state.adminKey;
@@ -53,7 +87,7 @@
     els.statusBanner.textContent = msg;
     els.statusBanner.classList.remove('hidden', 'error');
     if (isError) els.statusBanner.classList.add('error');
-    setTimeout(() => els.statusBanner.classList.add('hidden'), 5000);
+    setTimeout(() => els.statusBanner.classList.add('hidden'), 6000);
   }
 
   function escapeHtml(str) {
@@ -64,10 +98,22 @@
       .replace(/"/g, '&quot;');
   }
 
+  function switchTab(tabName) {
+    document.querySelectorAll('.tab').forEach((t) => {
+      t.classList.toggle('active', t.dataset.tab === tabName);
+    });
+    document.querySelectorAll('.panel').forEach((p) => p.classList.add('hidden'));
+    const target = document.getElementById(`tab-${tabName}`);
+    if (target) target.classList.remove('hidden');
+  }
+
   async function api(path, options = {}) {
     const headers = {
       'Content-Type': 'application/json',
       ...(state.adminKey ? { 'X-Admin-Key': state.adminKey } : {}),
+      ...(state.role === 'master' && state.activeTenantId
+        ? { 'X-Tenant-Id': state.activeTenantId }
+        : {}),
       ...(options.headers || {})
     };
     const res = await fetch(`/api/admin${path}`, { ...options, headers });
@@ -76,6 +122,169 @@
       throw new Error(err.error || `HTTP ${res.status}`);
     }
     return res.json();
+  }
+
+  function clearActiveConversationView() {
+    state.activeConversationId = null;
+    state.activeCustomerId = null;
+    els.activeConvTitle.textContent = 'Select a conversation';
+    els.activeConvMeta.textContent = '';
+    els.activeConvSummary.classList.add('hidden');
+    els.convControls.style.display = 'none';
+    els.manualReplyForm.classList.add('hidden');
+    els.messageThread.innerHTML = '';
+  }
+
+  function populateProfileForm(tenant) {
+    if (!tenant) return;
+    els.profileTenantIdBadge.textContent = tenant.id;
+    els.profName.value = tenant.name || '';
+    els.profOwner.value = tenant.owner_name || '';
+    els.profRole.value = tenant.bot_role || '';
+    els.profHandoverPhone.value = tenant.handover_phone || '';
+    els.profEmail.value = tenant.notification_email || '';
+    els.profWebhook.value = tenant.notification_webhook_url || '';
+    els.profWelcome.value = tenant.welcome_message || '';
+    els.profInstructions.value = tenant.system_instructions || '';
+    els.profScreening.checked = Boolean(tenant.purpose_screening_enabled);
+  }
+
+  async function loadSession() {
+    const me = await api('/me');
+    state.role = me.role || 'master';
+    state.tenants = me.tenants || [];
+
+    if (state.role === 'tenant') {
+      state.activeTenantId = me.tenantId;
+      els.tenantSwitcherBox.classList.add('hidden');
+      els.tabBtnClients.classList.add('hidden');
+      els.roleBadge.textContent = `Client Bot: ${me.activeTenant?.name || me.tenantId}`;
+      els.roleBadge.className = 'badge';
+      els.portalTitle.textContent = me.activeTenant?.name || 'WhatsApp Business Assistant';
+      els.portalSubtitle.textContent = 'Client Bot Dashboard';
+      if (document.getElementById('tab-clients') && !document.getElementById('tab-clients').classList.contains('hidden')) {
+        switchTab('conversations');
+      }
+    } else {
+      const validIds = state.tenants.map((t) => t.id);
+      if (!validIds.includes(state.activeTenantId)) {
+        state.activeTenantId = validIds[0] || 'default';
+      }
+      localStorage.setItem('wa_active_tenant', state.activeTenantId);
+
+      els.tenantSwitcherBox.classList.remove('hidden');
+      els.tabBtnClients.classList.remove('hidden');
+      els.roleBadge.textContent = 'Master Admin';
+      els.roleBadge.className = 'badge master';
+
+      els.tenantSelect.innerHTML = state.tenants
+        .map((t) => {
+          const statusDot = t.whatsapp?.connected ? '🟢' : '⚪';
+          return `<option value="${escapeHtml(t.id)}" ${t.id === state.activeTenantId ? 'selected' : ''}>${statusDot} ${escapeHtml(t.name)} (${escapeHtml(t.id)})</option>`;
+        })
+        .join('');
+
+      const active = state.tenants.find((t) => t.id === state.activeTenantId) || state.tenants[0];
+      els.portalTitle.textContent = active ? `${active.name}` : 'WhatsApp Business Assistant';
+      els.portalSubtitle.textContent = `Multi-Client Operations • Managing bot "${state.activeTenantId}"`;
+    }
+  }
+
+  async function loadTenantsList() {
+    if (state.role !== 'master') return;
+    const data = await api('/tenants');
+    const tenants = data.tenants || [];
+    els.clientCountBadge.textContent = `${tenants.length} bot${tenants.length === 1 ? '' : 's'}`;
+    els.tenantsList.innerHTML = '';
+
+    for (const t of tenants) {
+      const wa = t.whatsapp || {};
+      const div = document.createElement('div');
+      div.className = `list-item ${t.id === state.activeTenantId ? 'selected' : ''}`;
+      const connectedBadge = wa.connected
+        ? `<span class="badge connected">Connected${wa.connectedPhone ? ' +' + escapeHtml(wa.connectedPhone) : ''}</span>`
+        : `<span class="badge human">${escapeHtml(wa.state || 'Disconnected')}</span>`;
+      const screeningBadge = t.purpose_screening_enabled
+        ? '<span class="badge">Screening ON</span>'
+        : '<span class="badge">Direct Business</span>';
+      const pausedBadge = t.automation_paused ? '<span class="badge paused">Paused</span>' : '';
+
+      div.innerHTML = `
+        <div class="list-item-head">
+          <span>${escapeHtml(t.name)} <span class="muted">(${escapeHtml(t.id)})</span></span>
+          <span>${connectedBadge} ${screeningBadge} ${pausedBadge}</span>
+        </div>
+        <p class="muted">Owner: ${escapeHtml(t.owner_name || 'N/A')} • Customers: ${t.stats?.totalCustomers ?? 0} • Leads: ${t.stats?.totalLeads ?? 0}</p>
+        <p class="muted key-line">Client Key: <code>${escapeHtml(t.admin_api_key || '')}</code></p>
+        <div class="inline-actions" style="margin-top:0.5rem; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-primary" data-action="select">Manage</button>
+          <button type="button" class="btn btn-sm" data-action="link">Link WhatsApp</button>
+          <button type="button" class="btn btn-sm" data-action="copy-key">Copy Client Key</button>
+          <button type="button" class="btn btn-sm" data-action="rotate-key">Rotate Key</button>
+          ${t.id !== 'default' ? '<button type="button" class="btn btn-sm btn-danger" data-action="delete">Delete</button>' : ''}
+        </div>
+      `;
+
+      div.querySelector('[data-action="select"]').addEventListener('click', async () => {
+        await selectTenant(t.id);
+        switchTab('conversations');
+      });
+
+      div.querySelector('[data-action="link"]').addEventListener('click', async () => {
+        await selectTenant(t.id);
+        switchTab('whatsapp');
+      });
+
+      div.querySelector('[data-action="copy-key"]').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(t.admin_api_key || '');
+          showBanner(`Copied scoped Admin Key for "${t.name}".`);
+        } catch {
+          showBanner(`Client key for ${t.name}: ${t.admin_api_key}`);
+        }
+      });
+
+      div.querySelector('[data-action="rotate-key"]').addEventListener('click', async () => {
+        if (!confirm(`Generate a new Client Admin Key for "${t.name}"? Their previous key will stop working.`)) return;
+        try {
+          const res = await api(`/tenants/${encodeURIComponent(t.id)}/rotate-key`, { method: 'POST' });
+          els.newClientKeyBox.textContent = `New Client Key for ${t.name}: ${res.tenant.admin_api_key}`;
+          els.newClientKeyBox.classList.remove('hidden');
+          showBanner(`Rotated Client Admin Key for "${t.name}".`);
+          await loadTenantsList();
+        } catch (err) {
+          showBanner(err.message, true);
+        }
+      });
+
+      const delBtn = div.querySelector('[data-action="delete"]');
+      if (delBtn) {
+        delBtn.addEventListener('click', async () => {
+          if (!confirm(`Permanently disconnect and delete "${t.name}" (${t.id}) and all its chats/leads?`)) return;
+          try {
+            await api(`/tenants/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
+            if (state.activeTenantId === t.id) {
+              state.activeTenantId = 'default';
+              localStorage.setItem('wa_active_tenant', 'default');
+            }
+            showBanner(`Client bot "${t.name}" deleted.`);
+            await refreshAll();
+          } catch (err) {
+            showBanner(err.message, true);
+          }
+        });
+      }
+
+      els.tenantsList.appendChild(div);
+    }
+  }
+
+  async function selectTenant(tenantId) {
+    state.activeTenantId = tenantId;
+    localStorage.setItem('wa_active_tenant', tenantId);
+    els.waPhoneInput.value = '';
+    clearActiveConversationView();
+    await refreshAll();
   }
 
   async function loadOverview() {
@@ -87,14 +296,21 @@
     els.statMessages.textContent = data.stats.totalMessages;
 
     state.globalPaused = Boolean(data.settings.global_automation_paused);
-    els.globalPauseBtn.textContent = state.globalPaused ? 'Resume All AI' : 'Pause All AI';
+    els.globalPauseBtn.textContent = state.globalPaused ? 'Resume Bot AI' : 'Pause Bot AI';
+
+    const tenant = data.tenant || {};
+    populateProfileForm(tenant);
 
     const wa = data.whatsappStatus || {};
-    els.waStatusBadge.textContent = wa.connected ? 'Connected' : (wa.state || 'Disconnected');
-    els.waStatusBadge.className = `badge ${wa.connected ? '' : 'human'}`;
-    els.waStorageInfo.textContent = `Provider: ${wa.provider || 'baileys'} • Session Storage: ${wa.authStorage || data.storageMode} • DB Mode: ${data.storageMode}`;
-    if (wa.pairingPhone && !els.waPhoneInput.value) {
-      els.waPhoneInput.value = wa.pairingPhone;
+    els.waCardTitle.textContent = `WhatsApp Link — ${tenant.name || state.activeTenantId}`;
+    els.waStatusBadge.textContent = wa.connected
+      ? `Connected${wa.connectedPhone ? ' (+' + wa.connectedPhone + ')' : ''}`
+      : (wa.state || 'Disconnected');
+    els.waStatusBadge.className = `badge ${wa.connected ? 'connected' : 'human'}`;
+    els.waStorageInfo.textContent = `Bot ID: ${state.activeTenantId} • Provider: ${wa.provider || 'baileys'} • Session Storage: ${wa.authStorage || data.storageMode} • DB Mode: ${data.storageMode}`;
+
+    if ((wa.pairingPhone || tenant.pairing_phone) && !els.waPhoneInput.value) {
+      els.waPhoneInput.value = wa.pairingPhone || tenant.pairing_phone || '';
     }
     if (wa.pairingCode && !wa.connected) {
       els.waPairingDisplay.textContent = `Active Pairing Code for +${wa.pairingPhone || ''}: ${wa.pairingCode}`;
@@ -110,7 +326,7 @@
     els.conversationList.innerHTML = '';
 
     if (data.conversations.length === 0) {
-      els.conversationList.innerHTML = '<p class="muted">No conversations found yet.</p>';
+      els.conversationList.innerHTML = '<p class="muted">No conversations found for this bot yet.</p>';
       return;
     }
 
@@ -176,7 +392,7 @@
     const data = await api('/leads');
     els.leadsTableBody.innerHTML = '';
     if (data.leads.length === 0) {
-      els.leadsTableBody.innerHTML = '<tr><td colspan="5" class="muted">No project enquiries collected yet.</td></tr>';
+      els.leadsTableBody.innerHTML = '<tr><td colspan="5" class="muted">No enquiries collected for this bot yet.</td></tr>';
       return;
     }
 
@@ -211,6 +427,10 @@
   async function loadKnowledge() {
     const data = await api('/knowledge');
     els.knowledgeList.innerHTML = '';
+    if (data.items.length === 0) {
+      els.knowledgeList.innerHTML = '<p class="muted">No knowledge base items yet. Add one on the right!</p>';
+      return;
+    }
     for (const item of data.items) {
       const div = document.createElement('div');
       div.className = 'list-item';
@@ -235,7 +455,12 @@
 
   async function refreshAll() {
     try {
-      await Promise.all([loadOverview(), loadConversations(), loadLeads(), loadKnowledge()]);
+      await loadSession();
+      const tasks = [loadOverview(), loadConversations(), loadLeads(), loadKnowledge()];
+      if (state.role === 'master') {
+        tasks.push(loadTenantsList());
+      }
+      await Promise.all(tasks);
     } catch (err) {
       showBanner(`Unable to load admin data: ${err.message}`, true);
     }
@@ -245,11 +470,69 @@
   els.saveKeyBtn.addEventListener('click', () => {
     state.adminKey = els.adminKeyInput.value.trim();
     localStorage.setItem('wa_admin_key', state.adminKey);
+    clearActiveConversationView();
     refreshAll();
+  });
+
+  els.tenantSelect.addEventListener('change', () => {
+    selectTenant(els.tenantSelect.value);
   });
 
   els.refreshBtn.addEventListener('click', refreshAll);
   els.filterNeedsHuman.addEventListener('change', () => loadConversations().catch(() => {}));
+
+  els.createTenantForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        name: els.newTenantName.value.trim(),
+        id: els.newTenantId.value.trim() || undefined,
+        owner_name: els.newTenantOwner.value.trim(),
+        pairing_phone: els.newTenantPairingPhone.value.trim() || undefined,
+        bot_role: els.newTenantRole.value.trim() || undefined,
+        handover_phone: els.newTenantHandoverPhone.value.trim() || undefined,
+        welcome_message: els.newTenantWelcome.value.trim() || undefined,
+        system_instructions: els.newTenantInstructions.value.trim() || undefined,
+        purpose_screening_enabled: els.newTenantScreening.checked
+      };
+      const res = await api('/tenants', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      const created = res.tenant;
+      els.createTenantForm.reset();
+      els.newClientKeyBox.textContent = `Created "${created.name}" (${created.id})! Scoped Client Admin Key: ${created.admin_api_key}`;
+      els.newClientKeyBox.classList.remove('hidden');
+      showBanner(`Client bot "${created.name}" created! You can now link their WhatsApp number.`);
+      await selectTenant(created.id);
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  });
+
+  els.botProfileForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/bot-profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: els.profName.value.trim(),
+          owner_name: els.profOwner.value.trim(),
+          bot_role: els.profRole.value.trim(),
+          handover_phone: els.profHandoverPhone.value.trim(),
+          notification_email: els.profEmail.value.trim(),
+          notification_webhook_url: els.profWebhook.value.trim(),
+          welcome_message: els.profWelcome.value.trim(),
+          system_instructions: els.profInstructions.value.trim(),
+          purpose_screening_enabled: els.profScreening.checked
+        })
+      });
+      showBanner('Bot profile & behavior settings saved.');
+      await refreshAll();
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  });
 
   els.globalPauseBtn.addEventListener('click', async () => {
     try {
@@ -258,7 +541,8 @@
         body: JSON.stringify({ paused: !state.globalPaused })
       });
       await loadOverview();
-      showBanner(state.globalPaused ? 'Global AI automation paused.' : 'Global AI automation resumed.');
+      if (state.role === 'master') await loadTenantsList();
+      showBanner(state.globalPaused ? 'Bot AI automation paused.' : 'Bot AI automation resumed.');
     } catch (err) {
       showBanner(err.message, true);
     }
@@ -281,11 +565,7 @@
     if (!confirm('Permanently delete this customer and all their conversation/lead data?')) return;
     try {
       await api(`/customers/${state.activeCustomerId}`, { method: 'DELETE' });
-      state.activeConversationId = null;
-      state.activeCustomerId = null;
-      els.messageThread.innerHTML = '';
-      els.convControls.style.display = 'none';
-      els.manualReplyForm.classList.add('hidden');
+      clearActiveConversationView();
       showBanner('Customer data permanently deleted.');
       await refreshAll();
     } catch (err) {
@@ -312,15 +592,19 @@
 
   els.exportCsvBtn.addEventListener('click', async () => {
     try {
-      const res = await fetch('/api/admin/leads.csv', {
-        headers: state.adminKey ? { 'X-Admin-Key': state.adminKey } : {}
-      });
+      const headers = {
+        ...(state.adminKey ? { 'X-Admin-Key': state.adminKey } : {}),
+        ...(state.role === 'master' && state.activeTenantId
+          ? { 'X-Tenant-Id': state.activeTenantId }
+          : {})
+      };
+      const res = await fetch('/api/admin/leads.csv', { headers });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'leads.csv';
+      a.download = `leads-${state.activeTenantId}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -353,40 +637,37 @@
   els.waPairForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const phone = els.waPhoneInput.value.trim();
-    if (!phone) return showBanner('Enter your WhatsApp number with country code first.', true);
+    if (!phone) return showBanner('Enter the WhatsApp number with country code first.', true);
     try {
-      showBanner('Requesting fresh 8-digit pairing code (takes ~3 seconds)...');
+      showBanner(`Requesting fresh 8-digit pairing code for "${state.activeTenantId}" (~3 seconds)...`);
       const res = await api('/whatsapp/pair', {
         method: 'POST',
         body: JSON.stringify({ phone })
       });
-      els.waPairingDisplay.textContent = `Pairing Code: ${res.pairingCode}`;
+      els.waPairingDisplay.textContent = `Pairing Code for ${state.activeTenantId} (+${phone}): ${res.pairingCode}`;
       els.waPairingDisplay.classList.remove('hidden');
       showBanner(`New pairing code generated: ${res.pairingCode}`);
       await loadOverview();
+      if (state.role === 'master') await loadTenantsList();
     } catch (err) {
       showBanner(err.message, true);
     }
   });
 
   els.waResetBtn.addEventListener('click', async () => {
-    if (!confirm('Disconnect and clear the saved WhatsApp session?')) return;
+    if (!confirm(`Disconnect and clear the saved WhatsApp session for "${state.activeTenantId}"?`)) return;
     try {
       await api('/whatsapp/reset', { method: 'POST' });
       showBanner('WhatsApp session reset. You can now request a fresh pairing code.');
       await loadOverview();
+      if (state.role === 'master') await loadTenantsList();
     } catch (err) {
       showBanner(err.message, true);
     }
   });
 
   document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
-      document.querySelectorAll('.panel').forEach((p) => p.classList.add('hidden'));
-      btn.classList.add('active');
-      document.getElementById(`tab-${btn.dataset.tab}`).classList.remove('hidden');
-    });
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
   refreshAll();

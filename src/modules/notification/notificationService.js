@@ -9,18 +9,23 @@ const { logger } = require('../../utils/logger');
  * Returns { confirmed, channel, error } so the assistant NEVER makes false handover claims.
  */
 class NotificationService {
-  constructor({ whatsappClient = null, httpClient = axios, mailTransporter = null } = {}) {
+  constructor({ whatsappClient = null, whatsappManager = null, httpClient = axios, mailTransporter = null } = {}) {
     this.whatsappClient = whatsappClient;
+    this.whatsappManager = whatsappManager;
     this.http = httpClient;
     this.mailTransporter = mailTransporter;
   }
 
-  formatDeveloperAlert({ customer, conversation, lead, reason }) {
+  formatDeveloperAlert({ customer, conversation, lead, reason, tenant = null }) {
+    const header =
+      tenant && tenant.id !== 'default'
+        ? `🔔 Human Handover Request — ${tenant.name}`
+        : '🔔 Human Handover / Client Follow-Up Request';
     const lines = [
-      '🔔 Human Handover / Client Follow-Up Request',
+      header,
       `Client: ${customer?.name || 'Unknown'} (${customer?.phone || customer?.wa_id || 'N/A'})`,
       customer?.email ? `Email: ${customer.email}` : null,
-      `Reason: ${reason || 'Customer requested to speak with the developer'}`,
+      `Reason: ${reason || 'Customer requested to speak with a human representative'}`,
       lead?.service_category ? `Service: ${lead.service_category}` : null,
       lead?.project_type ? `Project: ${lead.project_type}` : null,
       lead?.timeline ? `Timeline: ${lead.timeline}` : null,
@@ -33,29 +38,41 @@ class NotificationService {
     return lines.filter(Boolean).join('\n');
   }
 
-  async notifyDeveloper({ customer, conversation, lead, reason }) {
+  async notifyDeveloper({ customer, conversation, lead, reason, tenant = null, whatsappClient = null }) {
     const env = getEnv();
-    const message = this.formatDeveloperAlert({ customer, conversation, lead, reason });
+    const tenantId = tenant?.id || conversation?.tenant_id || 'default';
+    const isDefault = tenantId === 'default';
+    const message = this.formatDeveloperAlert({ customer, conversation, lead, reason, tenant });
     const errors = [];
 
-    // Channel 1: Official WhatsApp Cloud API message to developer's WhatsApp number
-    if (env.developerWhatsappNumber && this.whatsappClient?.isConfigured()) {
+    const activeWaClient =
+      whatsappClient || this.whatsappManager?.getClient(tenantId) || (isDefault ? this.whatsappClient : null);
+    const targetWhatsappNumber =
+      tenant?.handover_phone || (isDefault ? env.developerWhatsappNumber : '');
+    const targetWebhookUrl =
+      tenant?.notification_webhook_url || (isDefault ? env.notificationWebhookUrl : '');
+    const targetEmail = tenant?.notification_email || (isDefault ? env.smtpTo : '');
+
+    // Channel 1: WhatsApp message to owner/developer WhatsApp number
+    if (targetWhatsappNumber && activeWaClient?.isConfigured()) {
       try {
-        await this.whatsappClient.sendText(env.developerWhatsappNumber, message);
+        await activeWaClient.sendText(targetWhatsappNumber, message);
         return { confirmed: true, channel: 'whatsapp', error: null };
       } catch (err) {
-        logger.error({ err: err.message }, 'WhatsApp developer notification failed');
+        logger.error({ tenantId, err: err.message }, 'WhatsApp developer notification failed');
         errors.push(`whatsapp: ${err.message}`);
       }
     }
 
     // Channel 2: Custom Webhook (Slack / Discord / Zapier / Make / custom endpoint)
-    if (env.notificationWebhookUrl) {
+    if (targetWebhookUrl) {
       try {
         await this.http.post(
-          env.notificationWebhookUrl,
+          targetWebhookUrl,
           {
             event: 'human_handover',
+            tenantId,
+            businessName: tenant?.name || null,
             text: message,
             customer: {
               id: customer?.id,
@@ -71,13 +88,13 @@ class NotificationService {
         );
         return { confirmed: true, channel: 'webhook', error: null };
       } catch (err) {
-        logger.error({ err: err.message }, 'Webhook developer notification failed');
+        logger.error({ tenantId, err: err.message }, 'Webhook developer notification failed');
         errors.push(`webhook: ${err.message}`);
       }
     }
 
     // Channel 3: SMTP Email
-    if (env.smtpHost && env.smtpTo) {
+    if (env.smtpHost && targetEmail) {
       try {
         const transporter =
           this.mailTransporter ||
@@ -90,13 +107,13 @@ class NotificationService {
 
         await transporter.sendMail({
           from: env.smtpFrom || env.smtpUser || 'assistant@localhost',
-          to: env.smtpTo,
-          subject: `WhatsApp Client Request: ${customer?.name || customer?.phone || 'New Enquiry'}`,
+          to: targetEmail,
+          subject: `${tenant?.name ? `[${tenant.name}] ` : ''}WhatsApp Client Request: ${customer?.name || customer?.phone || 'New Enquiry'}`,
           text: message
         });
         return { confirmed: true, channel: 'email', error: null };
       } catch (err) {
-        logger.error({ err: err.message }, 'Email developer notification failed');
+        logger.error({ tenantId, err: err.message }, 'Email developer notification failed');
         errors.push(`email: ${err.message}`);
       }
     }
@@ -107,7 +124,7 @@ class NotificationService {
       error:
         errors.length > 0
           ? errors.join('; ')
-          : 'No active developer notification channel configured (WhatsApp, webhook, or SMTP)'
+          : 'No active owner/developer notification channel configured (WhatsApp, webhook, or SMTP)'
     };
   }
 }

@@ -187,13 +187,23 @@ function parseBaileysOwnerMessage(msg) {
  * and browser-accessible pairing status / pairing-code generation via Admin Portal.
  */
 class BaileysWhatsAppClient {
-  constructor({ db = null, authDir = null, pairingPhoneNumber = null } = {}) {
+  constructor({
+    db = null,
+    sessionId = 'default',
+    authDir = null,
+    pairingPhoneNumber = null,
+    handoverPhone = null
+  } = {}) {
     const env = getEnv();
     this.db = db;
-    this.authDir = path.resolve(process.cwd(), authDir || env.baileysAuthDir || '.auth');
+    this.sessionId = sessionId || 'default';
+    const baseAuthDir = path.resolve(process.cwd(), authDir || env.baileysAuthDir || '.auth');
+    this.authDir = this.sessionId === 'default' ? baseAuthDir : path.join(baseAuthDir, this.sessionId);
+    const defaultPairing = this.sessionId === 'default' ? env.pairingPhoneNumber || '' : '';
     this.pairingPhoneNumber = normalizePhone(
-      pairingPhoneNumber !== null ? pairingPhoneNumber : env.pairingPhoneNumber || ''
+      pairingPhoneNumber !== null && pairingPhoneNumber !== undefined ? pairingPhoneNumber : defaultPairing
     );
+    this.handoverPhone = normalizePhone(handoverPhone || '');
     this.sock = null;
     this.connected = false;
     this.connectionState = 'disconnected';
@@ -218,10 +228,18 @@ class BaileysWhatsAppClient {
     return Boolean(this.sock && this.connected);
   }
 
+  getConnectedPhone() {
+    const rawId = this.sock?.user?.id || '';
+    return normalizePhone(rawId.split(':')[0].split('@')[0]) || null;
+  }
+
   getConnectionStatus() {
     return {
       provider: 'baileys',
+      sessionId: this.sessionId,
+      tenantId: this.sessionId,
       connected: this.connected,
+      connectedPhone: this.connected ? this.getConnectedPhone() : null,
       state: this.connectionState,
       authStorage: this.authStorageType,
       pairingCode: this.connected ? null : this.lastPairingCode,
@@ -272,10 +290,11 @@ class BaileysWhatsAppClient {
 
   isSelfChat(remoteJid, normalizedTarget) {
     const env = getEnv();
+    const fallbackSelf = this.sessionId === 'default' ? env.developerWhatsappNumber : this.handoverPhone;
     const selfPhone = normalizePhone(
       (this.sock?.user?.id || '').split(':')[0].split('@')[0] ||
         this.pairingPhoneNumber ||
-        env.developerWhatsappNumber
+        fallbackSelf
     );
     const selfLid = normalizePhone((this.sock?.user?.lid || '').split(':')[0].split('@')[0]);
     const targetNum = normalizePhone(normalizedTarget || String(remoteJid || '').split('@')[0]);
@@ -286,7 +305,7 @@ class BaileysWhatsAppClient {
   async loadAuthState() {
     if (this.db?.mode === 'postgres' && this.db.pool) {
       this.authStorageType = 'postgres';
-      const pgAuth = await usePostgresAuthState(this.db.pool, this.baileys, 'default');
+      const pgAuth = await usePostgresAuthState(this.db.pool, this.baileys, this.sessionId);
       this.clearAuthFn = pgAuth.clearAll;
       return { state: pgAuth.state, saveCreds: pgAuth.saveCreds };
     }
@@ -367,8 +386,11 @@ class BaileysWhatsAppClient {
         this.pairingRequested = false;
         this.lastPairingCode = null;
         this.lastQr = null;
-        logger.info({ authStorage: this.authStorageType }, 'Connected to WhatsApp via Baileys');
-        console.log('WhatsApp connected and ready to assist customers!');
+        logger.info(
+          { sessionId: this.sessionId, authStorage: this.authStorageType },
+          'Connected to WhatsApp via Baileys'
+        );
+        console.log(`[${this.sessionId}] WhatsApp connected and ready to assist customers!`);
       } else if (connection === 'close') {
         this.connected = false;
         const statusCode = lastDisconnect?.error?.output?.statusCode;
@@ -410,7 +432,7 @@ class BaileysWhatsAppClient {
               if (ownerMsg.remoteJid) {
                 this.jidByPhone.set(ownerMsg.to, ownerMsg.remoteJid);
               }
-              await this.onOwnerMessage(ownerMsg);
+              await this.onOwnerMessage({ ...ownerMsg, tenantId: this.sessionId });
             }
             continue;
           }
@@ -423,7 +445,7 @@ class BaileysWhatsAppClient {
           }
 
           if (typeof this.onIncomingMessage === 'function') {
-            await this.onIncomingMessage(parsed);
+            await this.onIncomingMessage({ ...parsed, tenantId: this.sessionId });
           }
         } catch (err) {
           logger.error({ err: err.message }, 'Error handling incoming Baileys message');

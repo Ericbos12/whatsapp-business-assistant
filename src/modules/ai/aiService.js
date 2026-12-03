@@ -16,9 +16,17 @@ class AIService {
    * Generates a grounded, structured assistant response using the configured LLM provider,
    * failing over cleanly to secondary provider or context-aware fallback on API errors.
    */
-  async generateResponse({ userMessage, historyMessages = [], customer = {}, lead = null, conversation = {}, knowledgeBase = [] }) {
+  async generateResponse({
+    tenant = null,
+    userMessage,
+    historyMessages = [],
+    customer = {},
+    lead = null,
+    conversation = {},
+    knowledgeBase = []
+  }) {
     const env = getEnv();
-    const systemPrompt = buildSystemPrompt({ knowledgeBase, customer, lead, conversation });
+    const systemPrompt = buildSystemPrompt({ tenant, knowledgeBase, customer, lead, conversation });
 
     const attemptOrder = [];
     if (env.aiProvider === 'gemini') {
@@ -41,7 +49,15 @@ class AIService {
       }
     }
 
-    const fallbackRes = this.fallback({ userMessage, historyMessages, customer, lead, conversation, knowledgeBase });
+    const fallbackRes = this.fallback({
+      tenant,
+      userMessage,
+      historyMessages,
+      customer,
+      lead,
+      conversation,
+      knowledgeBase
+    });
     return this.normalizeResult(fallbackRes);
   }
 

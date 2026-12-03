@@ -44,10 +44,19 @@ function safeJsonParse(str, fallback = null) {
   }
 }
 
+function slugifyTenantId(input) {
+  return cleanText(input, 60)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
+
 module.exports = {
   normalizePhone,
   cleanText,
   sanitizeStringArray,
   isValidEmail,
-  safeJsonParse
+  safeJsonParse,
+  slugifyTenantId
 };

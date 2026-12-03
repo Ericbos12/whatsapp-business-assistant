@@ -139,7 +139,8 @@ test('SQL migration runner and PostgresStore execute parameterized SQL queries c
     '003_baileys_auth_state.sql',
     '004_updated_business_knowledge.sql',
     '005_conversation_purpose_screening.sql',
-    '006_remove_fixed_chatbot_pricing.sql'
+    '006_remove_fixed_chatbot_pricing.sql',
+    '007_multi_tenant.sql'
   ]);
 
   const pgStore = new PostgresStore(fakePool);

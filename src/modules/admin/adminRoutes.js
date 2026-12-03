@@ -1,5 +1,5 @@
 const express = require('express');
-const { adminAuthMiddleware } = require('../../middleware/adminAuth');
+const { createAdminAuthMiddleware } = require('../../middleware/adminAuth');
 const { cleanText } = require('../../utils/sanitize');
 const { getEnv } = require('../../config/env');
 
@@ -8,92 +8,339 @@ function csvEscape(value) {
   return `"${s}"`;
 }
 
-function createAdminRouter({ db, whatsappClient }) {
+function sanitizeTenantForResponse(tenant, { includeKey = false } = {}) {
+  if (!tenant) return null;
+  const copy = { ...tenant };
+  if (!includeKey) {
+    delete copy.admin_api_key;
+  }
+  return copy;
+}
+
+function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
   const router = express.Router();
 
-  // Protect all Admin API routes
-  router.use(adminAuthMiddleware);
+  // Protect all Admin API routes (supports Master Admin + Scoped Client Bot keys)
+  router.use(createAdminAuthMiddleware({ db }));
 
-  // Dashboard overview stats + global settings
-  router.get('/overview', async (_req, res, next) => {
+  function resolveTenantId(req) {
+    if (req.adminAuth?.role === 'tenant') {
+      return req.adminAuth.tenantId;
+    }
+    const requested =
+      req.query.tenantId || req.get('x-tenant-id') || req.body?.tenantId || 'default';
+    return String(requested).trim() || 'default';
+  }
+
+  function requireMaster(req, res, next) {
+    if (req.adminAuth?.role !== 'master') {
+      return res.status(403).json({ error: 'Master admin access required for this action' });
+    }
+    return next();
+  }
+
+  function getClientForTenant(tenantId) {
+    if (whatsappManager) return whatsappManager.getClient(tenantId);
+    return tenantId === 'default' ? whatsappClient : null;
+  }
+
+  function getStatusForTenant(tenantId) {
+    if (whatsappManager) return whatsappManager.getConnectionStatus(tenantId);
+    if (tenantId === 'default' && typeof whatsappClient?.getConnectionStatus === 'function') {
+      return { tenantId, ...whatsappClient.getConnectionStatus() };
+    }
+    const client = getClientForTenant(tenantId);
+    return {
+      provider: 'cloud_api',
+      tenantId,
+      connected: Boolean(client?.isConfigured?.()),
+      state: client?.isConfigured?.() ? 'open' : 'disconnected'
+    };
+  }
+
+  // --- Auth Session / Current Role & Accessible Bots ---
+
+  router.get('/me', async (req, res, next) => {
     try {
-      const [stats, settings, unresolvedHandovers] = await Promise.all([
-        db.getDashboardStats(),
-        db.getAllSettings(),
-        db.listHandoverEvents({ onlyUnresolved: true })
-      ]);
-      res.json({
-        stats,
-        settings,
-        unresolvedHandovers,
-        storageMode: db.mode,
-        whatsappConfigured: Boolean(whatsappClient?.isConfigured()),
-        whatsappStatus:
-          typeof whatsappClient?.getConnectionStatus === 'function'
-            ? whatsappClient.getConnectionStatus()
-            : { provider: 'cloud_api', connected: Boolean(whatsappClient?.isConfigured()) }
+      const isMaster = req.adminAuth?.role === 'master';
+      const tenantId = resolveTenantId(req);
+
+      if (isMaster) {
+        const tenants = await db.listTenants();
+        const enriched = tenants.map((t) => ({
+          ...sanitizeTenantForResponse(t, { includeKey: true }),
+          whatsapp: getStatusForTenant(t.id)
+        }));
+        const activeTenant = enriched.find((t) => t.id === tenantId) || enriched[0] || null;
+        return res.json({
+          role: 'master',
+          tenantId: activeTenant?.id || 'default',
+          activeTenant,
+          tenants: enriched
+        });
+      }
+
+      const tenant = await db.getTenantById(tenantId);
+      const enriched = tenant
+        ? { ...sanitizeTenantForResponse(tenant, { includeKey: false }), whatsapp: getStatusForTenant(tenant.id) }
+        : null;
+      return res.json({
+        role: 'tenant',
+        tenantId,
+        activeTenant: enriched,
+        tenants: enriched ? [enriched] : []
       });
     } catch (err) {
       next(err);
     }
   });
 
-  // Live WhatsApp connection status & browser-driven pairing code (for 24/7 cloud hosting)
-  router.get('/whatsapp/status', (_req, res) => {
-    const status =
-      typeof whatsappClient?.getConnectionStatus === 'function'
-        ? whatsappClient.getConnectionStatus()
-        : { provider: 'cloud_api', connected: Boolean(whatsappClient?.isConfigured()) };
-    res.json({ whatsapp: status });
+  // --- Multi-Tenant Client Bot Management (Master Admin Only) ---
+
+  router.get('/tenants', requireMaster, async (_req, res, next) => {
+    try {
+      const tenants = await db.listTenants();
+      const enriched = await Promise.all(
+        tenants.map(async (t) => ({
+          ...sanitizeTenantForResponse(t, { includeKey: true }),
+          whatsapp: getStatusForTenant(t.id),
+          stats: await db.getDashboardStats(t.id)
+        }))
+      );
+      res.json({ tenants: enriched });
+    } catch (err) {
+      next(err);
+    }
   });
 
-  router.post('/whatsapp/pair', async (req, res, next) => {
+  router.post('/tenants', requireMaster, async (req, res, next) => {
     try {
-      if (typeof whatsappClient?.requestNewPairingCode !== 'function') {
-        return res.status(400).json({ error: 'Pairing codes are only used in Baileys mode' });
+      const body = req.body || {};
+      const tenant = await db.createTenant({
+        id: body.id,
+        name: body.name,
+        owner_name: body.owner_name,
+        bot_role: body.bot_role,
+        pairing_phone: body.pairing_phone,
+        handover_phone: body.handover_phone,
+        notification_webhook_url: body.notification_webhook_url,
+        notification_email: body.notification_email,
+        welcome_message: body.welcome_message,
+        system_instructions: body.system_instructions,
+        purpose_screening_enabled: Boolean(body.purpose_screening_enabled),
+        is_active: body.is_active !== false
+      });
+
+      if (whatsappManager && tenant.is_active) {
+        await whatsappManager.startTenant(tenant);
       }
-      const phone = req.body?.phone;
-      const code = await whatsappClient.requestNewPairingCode(phone);
-      res.json({
-        pairingCode: code,
-        whatsapp: whatsappClient.getConnectionStatus()
+
+      res.status(201).json({
+        tenant: {
+          ...sanitizeTenantForResponse(tenant, { includeKey: true }),
+          whatsapp: getStatusForTenant(tenant.id)
+        }
       });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
   });
 
-  router.post('/whatsapp/reset', async (_req, res, next) => {
+  router.patch('/tenants/:tenantId', requireMaster, async (req, res, next) => {
     try {
-      if (typeof whatsappClient?.resetSession !== 'function') {
-        return res.status(400).json({ error: 'Session reset is only used in Baileys mode' });
+      const updated = await db.updateTenant(req.params.tenantId, req.body || {});
+      if (!updated) return res.status(404).json({ error: 'Client bot not found' });
+
+      if (whatsappManager) {
+        if (updated.is_active) {
+          await whatsappManager.startTenant(updated);
+        } else {
+          await whatsappManager.stopTenant(updated.id, { clearAuth: false });
+        }
       }
-      await whatsappClient.resetSession({ reconnect: true, autoPair: false });
-      res.json({ reset: true, whatsapp: whatsappClient.getConnectionStatus() });
+
+      res.json({
+        tenant: {
+          ...sanitizeTenantForResponse(updated, { includeKey: true }),
+          whatsapp: getStatusForTenant(updated.id)
+        }
+      });
     } catch (err) {
       next(err);
     }
   });
 
-  // List customer conversations
+  router.post('/tenants/:tenantId/rotate-key', requireMaster, async (req, res, next) => {
+    try {
+      const updated = await db.rotateTenantAdminKey(req.params.tenantId);
+      if (!updated) return res.status(404).json({ error: 'Client bot not found' });
+      res.json({
+        tenant: sanitizeTenantForResponse(updated, { includeKey: true })
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/tenants/:tenantId', requireMaster, async (req, res, next) => {
+    try {
+      const tid = req.params.tenantId;
+      if (tid === 'default') {
+        return res.status(400).json({ error: 'The primary default bot cannot be deleted' });
+      }
+      if (whatsappManager) {
+        await whatsappManager.stopTenant(tid, { clearAuth: true });
+      }
+      const deleted = await db.deleteTenant(tid);
+      if (!deleted) return res.status(404).json({ error: 'Client bot not found' });
+      res.json({ deleted: true, tenantId: tid });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  // Update the currently active bot's business profile (allowed for both Master and Scoped Client)
+  router.patch('/bot-profile', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const body = req.body || {};
+      const allowedPatch = {
+        name: body.name,
+        owner_name: body.owner_name,
+        bot_role: body.bot_role,
+        handover_phone: body.handover_phone,
+        notification_webhook_url: body.notification_webhook_url,
+        notification_email: body.notification_email,
+        welcome_message: body.welcome_message,
+        system_instructions: body.system_instructions,
+        purpose_screening_enabled: body.purpose_screening_enabled
+      };
+      const updated = await db.updateTenant(tenantId, allowedPatch);
+      if (!updated) return res.status(404).json({ error: 'Bot profile not found' });
+
+      res.json({
+        tenant: sanitizeTenantForResponse(updated, { includeKey: req.adminAuth?.role === 'master' })
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Dashboard Overview & Global/Bot Settings ---
+
+  router.get('/overview', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const isMaster = req.adminAuth?.role === 'master';
+      const [stats, settings, unresolvedHandovers, tenant] = await Promise.all([
+        db.getDashboardStats(tenantId),
+        db.getAllSettings(),
+        db.listHandoverEvents({ tenantId, onlyUnresolved: true }),
+        db.getTenantById(tenantId)
+      ]);
+      if (!tenant) {
+        return res.status(404).json({ error: `Client bot "${tenantId}" not found` });
+      }
+
+      const botPaused =
+        tenantId === 'default'
+          ? Boolean(settings.global_automation_paused) || Boolean(tenant.automation_paused)
+          : Boolean(tenant.automation_paused);
+      const waStatus = getStatusForTenant(tenantId);
+
+      res.json({
+        tenantId,
+        role: req.adminAuth?.role || 'master',
+        tenant: sanitizeTenantForResponse(tenant, { includeKey: isMaster }),
+        stats,
+        settings: {
+          ...settings,
+          global_automation_paused: botPaused
+        },
+        unresolvedHandovers,
+        storageMode: db.mode,
+        whatsappConfigured: Boolean(waStatus.connected),
+        whatsappStatus: waStatus
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Live WhatsApp Connection Status & Pairing Code (Per Client Bot) ---
+
+  router.get('/whatsapp/status', (req, res) => {
+    const tenantId = resolveTenantId(req);
+    res.json({ tenantId, whatsapp: getStatusForTenant(tenantId) });
+  });
+
+  router.post('/whatsapp/pair', async (req, res) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const phone = req.body?.phone;
+      let code;
+
+      if (whatsappManager) {
+        code = await whatsappManager.requestNewPairingCode(tenantId, phone);
+      } else if (tenantId === 'default' && typeof whatsappClient?.requestNewPairingCode === 'function') {
+        code = await whatsappClient.requestNewPairingCode(phone);
+      } else {
+        return res.status(400).json({ error: 'Pairing codes are only used in Baileys mode' });
+      }
+
+      res.json({
+        tenantId,
+        pairingCode: code,
+        whatsapp: getStatusForTenant(tenantId)
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/whatsapp/reset', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      if (whatsappManager) {
+        await whatsappManager.resetSession(tenantId, { reconnect: true, autoPair: false });
+      } else if (tenantId === 'default' && typeof whatsappClient?.resetSession === 'function') {
+        await whatsappClient.resetSession({ reconnect: true, autoPair: false });
+      } else {
+        return res.status(400).json({ error: 'Session reset is only used in Baileys mode' });
+      }
+      res.json({ tenantId, reset: true, whatsapp: getStatusForTenant(tenantId) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Conversations (Strictly Scoped per Client Bot) ---
+
   router.get('/conversations', async (req, res, next) => {
     try {
+      const tenantId = resolveTenantId(req);
       const status = req.query.status ? String(req.query.status) : undefined;
       const needsHuman = req.query.needsHuman === 'true' ? true : undefined;
       const limit = Number(req.query.limit) || 50;
       const offset = Number(req.query.offset) || 0;
 
-      const conversations = await db.listConversations({ status, needsHuman, limit, offset });
-      res.json({ conversations });
+      const conversations = await db.listConversations({
+        tenantId,
+        status,
+        needsHuman,
+        limit,
+        offset
+      });
+      res.json({ tenantId, conversations });
     } catch (err) {
       next(err);
     }
   });
 
-  // Get single conversation with full message history and lead details
   router.get('/conversations/:id', async (req, res, next) => {
     try {
-      const conversation = await db.getConversationById(req.params.id);
+      const tenantId = resolveTenantId(req);
+      const conversation = await db.getConversationById(req.params.id, tenantId);
       if (!conversation) {
         return res.status(404).json({ error: 'Conversation not found' });
       }
@@ -107,10 +354,14 @@ function createAdminRouter({ db, whatsappClient }) {
     }
   });
 
-  // Pause automated responses for a conversation
   router.post('/conversations/:id/pause', async (req, res, next) => {
     try {
-      const updated = await db.updateConversation(req.params.id, { automation_paused: true });
+      const tenantId = resolveTenantId(req);
+      const updated = await db.updateConversation(
+        req.params.id,
+        { automation_paused: true },
+        tenantId
+      );
       if (!updated) return res.status(404).json({ error: 'Conversation not found' });
       res.json({ conversation: updated });
     } catch (err) {
@@ -118,14 +369,18 @@ function createAdminRouter({ db, whatsappClient }) {
     }
   });
 
-  // Resume automated responses for a conversation
   router.post('/conversations/:id/resume', async (req, res, next) => {
     try {
-      const updated = await db.updateConversation(req.params.id, {
-        automation_paused: false,
-        handover_requested: false,
-        status: 'open'
-      });
+      const tenantId = resolveTenantId(req);
+      const updated = await db.updateConversation(
+        req.params.id,
+        {
+          automation_paused: false,
+          handover_requested: false,
+          status: 'open'
+        },
+        tenantId
+      );
       if (!updated) return res.status(404).json({ error: 'Conversation not found' });
       res.json({ conversation: updated });
     } catch (err) {
@@ -133,26 +388,27 @@ function createAdminRouter({ db, whatsappClient }) {
     }
   });
 
-  // Manual developer reply (automatically pauses bot automation for that conversation)
   router.post('/conversations/:id/reply', async (req, res, next) => {
     try {
+      const tenantId = resolveTenantId(req);
       const text = cleanText(req.body?.text, 4000);
       if (!text) {
         return res.status(400).json({ error: 'Reply text is required' });
       }
 
-      const conversation = await db.getConversationById(req.params.id);
+      const conversation = await db.getConversationById(req.params.id, tenantId);
       if (!conversation) {
         return res.status(404).json({ error: 'Conversation not found' });
       }
 
+      const client = getClientForTenant(tenantId);
       let waMessageId = null;
       let deliveryStatus = 'logged_only';
       let deliveryWarning = null;
 
-      if (whatsappClient?.isConfigured()) {
+      if (client?.isConfigured()) {
         try {
-          const sent = await whatsappClient.sendText(conversation.phone, text);
+          const sent = await client.sendText(conversation.phone, text);
           waMessageId = sent.waMessageId;
           deliveryStatus = 'sent';
         } catch (err) {
@@ -160,13 +416,14 @@ function createAdminRouter({ db, whatsappClient }) {
           deliveryWarning = err.message;
         }
       } else {
-        deliveryWarning = 'WhatsApp Cloud API credentials are not configured; reply saved in database only.';
+        deliveryWarning = 'WhatsApp session is not connected for this bot; reply saved in database only.';
       }
 
-      await db.updateConversation(conversation.id, {
-        automation_paused: true,
-        status: 'open'
-      });
+      await db.updateConversation(
+        conversation.id,
+        { automation_paused: true, status: 'open' },
+        tenantId
+      );
 
       const saved = await db.saveMessage({
         conversationId: conversation.id,
@@ -188,32 +445,38 @@ function createAdminRouter({ db, whatsappClient }) {
     }
   });
 
-  // Global automation pause/resume
+  // Bot-level automation pause/resume
   router.put('/settings/global-pause', async (req, res, next) => {
     try {
+      const tenantId = resolveTenantId(req);
       const paused = Boolean(req.body?.paused);
-      await db.setSetting('global_automation_paused', paused);
-      res.json({ global_automation_paused: paused });
+      await db.updateTenant(tenantId, { automation_paused: paused });
+      if (tenantId === 'default') {
+        await db.setSetting('global_automation_paused', paused);
+      }
+      res.json({ tenantId, global_automation_paused: paused });
     } catch (err) {
       next(err);
     }
   });
 
-  // List collected leads / project enquiries
+  // --- Leads (Strictly Scoped per Client Bot) ---
+
   router.get('/leads', async (req, res, next) => {
     try {
+      const tenantId = resolveTenantId(req);
       const status = req.query.status ? String(req.query.status) : undefined;
-      const leads = await db.listLeads({ status, limit: Number(req.query.limit) || 100 });
-      res.json({ leads });
+      const leads = await db.listLeads({ tenantId, status, limit: Number(req.query.limit) || 100 });
+      res.json({ tenantId, leads });
     } catch (err) {
       next(err);
     }
   });
 
-  // Export leads as CSV
-  router.get('/leads.csv', async (_req, res, next) => {
+  router.get('/leads.csv', async (req, res, next) => {
     try {
-      const leads = await db.listLeads({ limit: 250 });
+      const tenantId = resolveTenantId(req);
+      const leads = await db.listLeads({ tenantId, limit: 250 });
       const header = [
         'Lead ID',
         'Updated At',
@@ -246,21 +509,21 @@ function createAdminRouter({ db, whatsappClient }) {
       );
       const csv = [header.join(','), ...rows].join('\n') + '\n';
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="leads.csv"');
+      res.setHeader('Content-Disposition', `attachment; filename="leads-${tenantId}.csv"`);
       res.send(csv);
     } catch (err) {
       next(err);
     }
   });
 
-  // Update lead status or developer notes
   router.patch('/leads/:id', async (req, res, next) => {
     try {
+      const tenantId = resolveTenantId(req);
       const allowedStatuses = ['new', 'discovering', 'qualified', 'handover_requested', 'contacted', 'closed'];
       if (req.body?.status && !allowedStatuses.includes(req.body.status)) {
         return res.status(400).json({ error: `Invalid lead status. Allowed: ${allowedStatuses.join(', ')}` });
       }
-      const updated = await db.updateLeadById(req.params.id, req.body || {});
+      const updated = await db.updateLeadById(req.params.id, req.body || {}, tenantId);
       if (!updated) return res.status(404).json({ error: 'Lead not found' });
       res.json({ lead: updated });
     } catch (err) {
@@ -268,12 +531,14 @@ function createAdminRouter({ db, whatsappClient }) {
     }
   });
 
-  // List & resolve handover alerts
+  // --- Handover Alerts (Scoped per Client Bot) ---
+
   router.get('/handovers', async (req, res, next) => {
     try {
+      const tenantId = resolveTenantId(req);
       const onlyUnresolved = req.query.unresolved === 'true';
-      const handovers = await db.listHandoverEvents({ onlyUnresolved });
-      res.json({ handovers });
+      const handovers = await db.listHandoverEvents({ tenantId, onlyUnresolved });
+      res.json({ tenantId, handovers });
     } catch (err) {
       next(err);
     }
@@ -281,7 +546,8 @@ function createAdminRouter({ db, whatsappClient }) {
 
   router.post('/handovers/:id/resolve', async (req, res, next) => {
     try {
-      const resolved = await db.resolveHandoverEvent(req.params.id);
+      const tenantId = resolveTenantId(req);
+      const resolved = await db.resolveHandoverEvent(req.params.id, tenantId);
       if (!resolved) return res.status(404).json({ error: 'Handover event not found' });
       res.json({ handover: resolved });
     } catch (err) {
@@ -289,11 +555,13 @@ function createAdminRouter({ db, whatsappClient }) {
     }
   });
 
-  // Manage approved business knowledge base (services, pricing policy, FAQs)
-  router.get('/knowledge', async (_req, res, next) => {
+  // --- Knowledge Base (Scoped per Client Bot) ---
+
+  router.get('/knowledge', async (req, res, next) => {
     try {
-      const items = await db.listKnowledgeBase({ activeOnly: false });
-      res.json({ items });
+      const tenantId = resolveTenantId(req);
+      const items = await db.listKnowledgeBase({ tenantId, activeOnly: false });
+      res.json({ tenantId, items });
     } catch (err) {
       next(err);
     }
@@ -301,6 +569,7 @@ function createAdminRouter({ db, whatsappClient }) {
 
   router.put('/knowledge/:slug', async (req, res, next) => {
     try {
+      const tenantId = resolveTenantId(req);
       const { category, title, content, is_active = true, sort_order = 50 } = req.body || {};
       const validCategories = ['service', 'pricing', 'faq', 'policy', 'business_info'];
       if (!validCategories.includes(category)) {
@@ -311,6 +580,7 @@ function createAdminRouter({ db, whatsappClient }) {
       }
 
       const item = await db.upsertKnowledgeItem({
+        tenantId,
         slug: req.params.slug,
         category,
         title,
@@ -326,7 +596,8 @@ function createAdminRouter({ db, whatsappClient }) {
 
   router.delete('/knowledge/:slug', async (req, res, next) => {
     try {
-      const deleted = await db.deleteKnowledgeItem(req.params.slug);
+      const tenantId = resolveTenantId(req);
+      const deleted = await db.deleteKnowledgeItem(req.params.slug, tenantId);
       if (!deleted) return res.status(404).json({ error: 'Knowledge item not found' });
       res.json({ deleted: true, slug: req.params.slug });
     } catch (err) {
@@ -334,10 +605,12 @@ function createAdminRouter({ db, whatsappClient }) {
     }
   });
 
-  // Privacy & Data Retention Controls
+  // --- Privacy & Data Retention Controls ---
+
   router.delete('/customers/:id', async (req, res, next) => {
     try {
-      const deleted = await db.deleteCustomerData(req.params.id);
+      const tenantId = resolveTenantId(req);
+      const deleted = await db.deleteCustomerData(req.params.id, tenantId);
       if (!deleted) return res.status(404).json({ error: 'Customer not found' });
       res.json({ deleted: true, customerId: req.params.id });
     } catch (err) {
@@ -345,7 +618,7 @@ function createAdminRouter({ db, whatsappClient }) {
     }
   });
 
-  router.post('/retention/purge', async (req, res, next) => {
+  router.post('/retention/purge', requireMaster, async (req, res, next) => {
     try {
       const env = getEnv();
       const days = Number(req.body?.retentionDays) || env.dataRetentionDays;
