@@ -7,7 +7,8 @@
     globalPaused: false,
     activeConversationId: null,
     activeCustomerId: null,
-    activeConvPaused: false
+    activeConvPaused: false,
+    generatedKnowledgeItems: []
   };
 
   const els = {
@@ -35,11 +36,17 @@
     newTenantId: document.getElementById('newTenantId'),
     newTenantOwner: document.getElementById('newTenantOwner'),
     newTenantPairingPhone: document.getElementById('newTenantPairingPhone'),
+    newTenantBrief: document.getElementById('newTenantBrief'),
     newTenantRole: document.getElementById('newTenantRole'),
     newTenantHandoverPhone: document.getElementById('newTenantHandoverPhone'),
     newTenantWelcome: document.getElementById('newTenantWelcome'),
     newTenantInstructions: document.getElementById('newTenantInstructions'),
     newTenantScreening: document.getElementById('newTenantScreening'),
+    generateSetupBtn: document.getElementById('generateSetupBtn'),
+    createTenantSubmitBtn: document.getElementById('createTenantSubmitBtn'),
+    createTenantResetBtn: document.getElementById('createTenantResetBtn'),
+    advancedClientOptions: document.getElementById('advancedClientOptions'),
+    generatedKbPreview: document.getElementById('generatedKbPreview'),
     filterNeedsHuman: document.getElementById('filterNeedsHuman'),
     conversationList: document.getElementById('conversationList'),
     activeConvTitle: document.getElementById('activeConvTitle'),
@@ -481,18 +488,80 @@
   els.refreshBtn.addEventListener('click', refreshAll);
   els.filterNeedsHuman.addEventListener('change', () => loadConversations().catch(() => {}));
 
+  function renderGeneratedKbPreview(items = []) {
+    if (!items || items.length === 0) {
+      els.generatedKbPreview.innerHTML = '';
+      els.generatedKbPreview.classList.add('hidden');
+      return;
+    }
+    const listHtml = items
+      .map(
+        (it) =>
+          `<div style="margin-top:0.35rem;"><strong>[${escapeHtml(it.category)}] ${escapeHtml(it.title)}</strong>: ${escapeHtml(it.content)}</div>`
+      )
+      .join('');
+    els.generatedKbPreview.innerHTML = `<strong>Auto-Generated Knowledge Base (${items.length} items — saved automatically on create):</strong>${listHtml}`;
+    els.generatedKbPreview.classList.remove('hidden');
+  }
+
+  els.generateSetupBtn.addEventListener('click', async () => {
+    const name = els.newTenantName.value.trim();
+    const owner = els.newTenantOwner.value.trim();
+    const brief = els.newTenantBrief.value.trim();
+    if (!name) return showBanner('Enter the Business Name first.', true);
+
+    const originalText = els.generateSetupBtn.textContent;
+    els.generateSetupBtn.disabled = true;
+    els.generateSetupBtn.textContent = 'Generating logic with AI...';
+    try {
+      const res = await api('/tenants/generate-setup', {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          owner_name: owner || 'Business Owner',
+          brief,
+          purpose_screening_enabled: els.newTenantScreening.checked
+        })
+      });
+      const g = res.generated;
+      els.newTenantRole.value = g.bot_role || '';
+      els.newTenantWelcome.value = g.welcome_message || '';
+      els.newTenantInstructions.value = g.system_instructions || '';
+      state.generatedKnowledgeItems = Array.isArray(g.knowledge_items) ? g.knowledge_items : [];
+      renderGeneratedKbPreview(state.generatedKnowledgeItems);
+      els.advancedClientOptions.open = true;
+      showBanner(`Generated welcome message, AI logic & ${state.generatedKnowledgeItems.length} Knowledge Base items (${res.provider}). Review below or click Create Client Bot!`);
+    } catch (err) {
+      showBanner(err.message, true);
+    } finally {
+      els.generateSetupBtn.disabled = false;
+      els.generateSetupBtn.textContent = originalText;
+    }
+  });
+
+  els.createTenantResetBtn.addEventListener('click', () => {
+    state.generatedKnowledgeItems = [];
+    renderGeneratedKbPreview([]);
+    els.advancedClientOptions.open = false;
+  });
+
   els.createTenantForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const origBtn = els.createTenantSubmitBtn.textContent;
+    els.createTenantSubmitBtn.disabled = true;
+    els.createTenantSubmitBtn.textContent = 'Building & Creating Bot...';
     try {
       const payload = {
         name: els.newTenantName.value.trim(),
         id: els.newTenantId.value.trim() || undefined,
         owner_name: els.newTenantOwner.value.trim(),
         pairing_phone: els.newTenantPairingPhone.value.trim() || undefined,
+        business_brief: els.newTenantBrief.value.trim() || undefined,
         bot_role: els.newTenantRole.value.trim() || undefined,
         handover_phone: els.newTenantHandoverPhone.value.trim() || undefined,
         welcome_message: els.newTenantWelcome.value.trim() || undefined,
         system_instructions: els.newTenantInstructions.value.trim() || undefined,
+        knowledge_items: state.generatedKnowledgeItems.length > 0 ? state.generatedKnowledgeItems : undefined,
         purpose_screening_enabled: els.newTenantScreening.checked
       };
       const res = await api('/tenants', {
@@ -501,12 +570,19 @@
       });
       const created = res.tenant;
       els.createTenantForm.reset();
-      els.newClientKeyBox.textContent = `Created "${created.name}" (${created.id})! Scoped Client Admin Key: ${created.admin_api_key}`;
+      state.generatedKnowledgeItems = [];
+      renderGeneratedKbPreview([]);
+      els.advancedClientOptions.open = false;
+      const kbNote = res.knowledgeItemsSeeded ? ` • ${res.knowledgeItemsSeeded} KB items created` : '';
+      els.newClientKeyBox.textContent = `Created "${created.name}" (${created.id})${kbNote}! Scoped Client Admin Key: ${created.admin_api_key}`;
       els.newClientKeyBox.classList.remove('hidden');
-      showBanner(`Client bot "${created.name}" created! You can now link their WhatsApp number.`);
+      showBanner(`Client bot "${created.name}" is ready with AI logic & Knowledge Base! Link their WhatsApp under WhatsApp Link.`);
       await selectTenant(created.id);
     } catch (err) {
       showBanner(err.message, true);
+    } finally {
+      els.createTenantSubmitBtn.disabled = false;
+      els.createTenantSubmitBtn.textContent = origBtn;
     }
   });
 

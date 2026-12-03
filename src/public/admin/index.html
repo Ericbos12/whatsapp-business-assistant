@@ -64,42 +64,58 @@
       <div class="card">
         <div class="card-header">
           <h2>Add New Client Bot</h2>
+          <span class="badge connected">AI Auto-Builder</span>
         </div>
+        <p class="muted">Just enter basic info &amp; a short description—AI automatically writes the welcome message, conversation logic, and Knowledge Base for you.</p>
         <form id="createTenantForm" class="stack-form">
-          <label>Business Name *
-            <input id="newTenantName" type="text" placeholder="e.g. Glow Dental Clinic" required />
-          </label>
-          <label>Bot ID / Slug (optional)
-            <input id="newTenantId" type="text" placeholder="Auto-generated if blank (e.g. glow-dental)" />
-          </label>
           <div class="grid-form-2">
+            <label>Business Name *
+              <input id="newTenantName" type="text" placeholder="e.g. Glow Dental Clinic" required />
+            </label>
             <label>Owner / Contact Name *
               <input id="newTenantOwner" type="text" placeholder="e.g. Dr. Mensah" required />
             </label>
-            <label>WhatsApp Number to Link
-              <input id="newTenantPairingPhone" type="text" placeholder="e.g. 233241234567" />
-            </label>
           </div>
-          <label>Business Type / Role
-            <input id="newTenantRole" type="text" placeholder="e.g. dental clinic offering cleanings, checkups & braces" />
+          <label>WhatsApp Number to Link
+            <input id="newTenantPairingPhone" type="text" placeholder="e.g. 233241234567" />
           </label>
-          <label>Handover Alert WhatsApp Number (defaults to bot number)
-            <input id="newTenantHandoverPhone" type="text" placeholder="e.g. 233241234567" />
-          </label>
-          <label>Custom Welcome Message (optional)
-            <textarea id="newTenantWelcome" rows="3" placeholder="Leave blank to use a clean automatic welcome message with the business name..."></textarea>
-          </label>
-          <label>Custom AI Instructions / Rules (optional)
-            <textarea id="newTenantInstructions" rows="3" placeholder="e.g. Always ask for preferred appointment date and branch location."></textarea>
+          <label>Briefly Describe This Business (2–3 sentences) *
+            <textarea id="newTenantBrief" rows="4" placeholder="e.g. Dental clinic in East Legon doing teeth cleaning (GHS 300), whitening (GHS 800), and braces. Open Mon–Sat 8am–5pm. Ask customers what service they want and their preferred appointment day."></textarea>
           </label>
           <label class="checkbox-label">
             <input id="newTenantScreening" type="checkbox" />
             Enable "Business vs. Something Else" personal-chat screening
           </label>
-          <div class="inline-actions">
-            <button type="submit" class="btn btn-primary">Create Client Bot</button>
-            <button type="reset" class="btn">Clear</button>
+
+          <div class="inline-actions" style="flex-wrap:wrap;">
+            <button type="button" id="generateSetupBtn" class="btn btn-ai">✨ Preview AI-Generated Logic</button>
+            <button type="submit" id="createTenantSubmitBtn" class="btn btn-primary">Create Client Bot</button>
+            <button type="reset" id="createTenantResetBtn" class="btn">Clear</button>
           </div>
+
+          <details id="advancedClientOptions" class="advanced-box">
+            <summary>Review / Customize Generated Logic &amp; Advanced Options (Optional)</summary>
+            <div class="stack-form" style="margin-top:0.75rem;">
+              <div class="grid-form-2">
+                <label>Bot ID / Slug (auto-generated if blank)
+                  <input id="newTenantId" type="text" placeholder="e.g. glow-dental" />
+                </label>
+                <label>Handover Alert Number (defaults to bot number)
+                  <input id="newTenantHandoverPhone" type="text" placeholder="e.g. 233241234567" />
+                </label>
+              </div>
+              <label>Business Type / Role (auto-filled by AI)
+                <input id="newTenantRole" type="text" placeholder="Auto-generated from description..." />
+              </label>
+              <label>Welcome Message (auto-filled by AI)
+                <textarea id="newTenantWelcome" rows="3" placeholder="Auto-generated from description..."></textarea>
+              </label>
+              <label>AI Conversation Logic &amp; Rules (auto-filled by AI)
+                <textarea id="newTenantInstructions" rows="4" placeholder="Auto-generated from description..."></textarea>
+              </label>
+              <div id="generatedKbPreview" class="summary-box hidden"></div>
+            </div>
+          </details>
         </form>
       </div>
     </section>

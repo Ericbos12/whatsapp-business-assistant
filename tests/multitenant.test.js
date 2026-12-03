@@ -200,3 +200,61 @@ test('Multi-tenant: create client bot, isolate conversations/KB/handover, and en
     await ctx.close();
   }
 });
+
+test('Multi-tenant AI Auto-Builder generates bot logic and seeds Knowledge Base from a brief description', async () => {
+  const ctx = await startTestServer();
+  const masterHeaders = {
+    'X-Admin-Key': 'test_admin_key_123',
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    // 1. Preview generated setup from just a short description
+    const genRes = await fetch(`${ctx.baseUrl}/api/admin/tenants/generate-setup`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({
+        name: 'FreshBite Bakery',
+        owner_name: 'Abena',
+        brief: 'Artisan bakery in Osu selling custom birthday cakes, cupcakes, and meat pies. Open Tue-Sun 8am-7pm.',
+        purpose_screening_enabled: false
+      })
+    });
+    assert.equal(genRes.status, 200);
+    const { generated } = await genRes.json();
+    assert.ok(generated.bot_role.length > 5);
+    assert.match(generated.welcome_message, /FreshBite Bakery/);
+    assert.match(generated.system_instructions, /Abena/);
+    assert.ok(Array.isArray(generated.knowledge_items) && generated.knowledge_items.length >= 3);
+
+    // 2. One-click create with ONLY basic info + short brief automatically builds welcome, logic, and KB
+    const createRes = await fetch(`${ctx.baseUrl}/api/admin/tenants`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({
+        name: 'FreshBite Bakery',
+        owner_name: 'Abena',
+        pairing_phone: '233240001122',
+        business_brief:
+          'Artisan bakery in Osu selling custom birthday cakes, cupcakes, and meat pies. Open Tue-Sun 8am-7pm.'
+      })
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.equal(created.tenant.id, 'freshbite-bakery');
+    assert.ok(created.tenant.welcome_message.includes('FreshBite Bakery'));
+    assert.ok(created.tenant.system_instructions.includes('Abena'));
+    assert.ok(created.knowledgeItemsSeeded >= 3);
+
+    // Verify KB items were saved in the tenant's Knowledge Base
+    const kbRes = await fetch(`${ctx.baseUrl}/api/admin/knowledge`, {
+      headers: { ...masterHeaders, 'X-Tenant-Id': 'freshbite-bakery' }
+    });
+    assert.equal(kbRes.status, 200);
+    const { items } = await kbRes.json();
+    assert.ok(items.length >= 3);
+    assert.ok(items.some((it) => /Osu|cakes|bakery/i.test(it.content)));
+  } finally {
+    await ctx.close();
+  }
+});

@@ -2,6 +2,7 @@ const express = require('express');
 const { createAdminAuthMiddleware } = require('../../middleware/adminAuth');
 const { cleanText } = require('../../utils/sanitize');
 const { getEnv } = require('../../config/env');
+const { generateBotSetup } = require('../ai/botSetupGenerator');
 
 function csvEscape(value) {
   const s = String(value ?? '').replace(/"/g, '""');
@@ -113,23 +114,86 @@ function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
     }
   });
 
+  router.post('/tenants/generate-setup', requireMaster, async (req, res) => {
+    try {
+      const body = req.body || {};
+      const result = await generateBotSetup({
+        name: body.name,
+        owner_name: body.owner_name,
+        brief: body.brief || body.business_brief || body.bot_role || '',
+        purpose_screening_enabled: Boolean(body.purpose_screening_enabled)
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   router.post('/tenants', requireMaster, async (req, res, next) => {
     try {
       const body = req.body || {};
+      const brief = cleanText(body.business_brief || body.brief || '', 2000);
+      let botRole = body.bot_role;
+      let welcomeMessage = body.welcome_message;
+      let systemInstructions = body.system_instructions;
+      let knowledgeItems = Array.isArray(body.knowledge_items) ? body.knowledge_items : [];
+      let generatedWith = null;
+
+      // Auto-generate complete bot logic & KB if a short brief is supplied without manual overrides
+      if (
+        (brief || !welcomeMessage) &&
+        !systemInstructions &&
+        knowledgeItems.length === 0 &&
+        body.auto_generate !== false &&
+        cleanText(body.name, 120)
+      ) {
+        const gen = await generateBotSetup({
+          name: body.name,
+          owner_name: body.owner_name,
+          brief: brief || botRole || '',
+          purpose_screening_enabled: Boolean(body.purpose_screening_enabled)
+        });
+        botRole = botRole || gen.generated.bot_role;
+        welcomeMessage = welcomeMessage || gen.generated.welcome_message;
+        systemInstructions = gen.generated.system_instructions;
+        knowledgeItems = gen.generated.knowledge_items;
+        generatedWith = gen.provider;
+      }
+
       const tenant = await db.createTenant({
         id: body.id,
         name: body.name,
         owner_name: body.owner_name,
-        bot_role: body.bot_role,
+        bot_role: botRole,
         pairing_phone: body.pairing_phone,
         handover_phone: body.handover_phone,
         notification_webhook_url: body.notification_webhook_url,
         notification_email: body.notification_email,
-        welcome_message: body.welcome_message,
-        system_instructions: body.system_instructions,
+        welcome_message: welcomeMessage,
+        system_instructions: systemInstructions,
         purpose_screening_enabled: Boolean(body.purpose_screening_enabled),
         is_active: body.is_active !== false
       });
+
+      // Seed generated or provided knowledge base items for this client bot
+      const validCategories = new Set(['service', 'pricing', 'faq', 'policy', 'business_info']);
+      let seededCount = 0;
+      if (knowledgeItems.length > 0) {
+        for (let i = 0; i < knowledgeItems.length; i += 1) {
+          const item = knowledgeItems[i];
+          if (!cleanText(item?.title) || !cleanText(item?.content)) continue;
+          await db.upsertKnowledgeItem({
+            tenantId: tenant.id,
+            slug: item.slug || `item-${i + 1}`,
+            category: validCategories.has(item.category) ? item.category : 'service',
+            title: item.title,
+            content: item.content,
+            is_active: item.is_active !== false,
+            sort_order: Number(item.sort_order) || (i + 1) * 10
+          });
+          seededCount += 1;
+        }
+      }
 
       if (whatsappManager && tenant.is_active) {
         await whatsappManager.startTenant(tenant);
@@ -139,7 +203,9 @@ function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
         tenant: {
           ...sanitizeTenantForResponse(tenant, { includeKey: true }),
           whatsapp: getStatusForTenant(tenant.id)
-        }
+        },
+        knowledgeItemsSeeded: seededCount,
+        generatedWith
       });
     } catch (err) {
       res.status(400).json({ error: err.message });
