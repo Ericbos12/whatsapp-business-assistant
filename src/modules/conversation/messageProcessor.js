@@ -10,6 +10,7 @@ const {
 const { getEnv } = require('../../config/env');
 const { logger } = require('../../utils/logger');
 const { isExplicitHandoverRequest } = require('../handover/handoverService');
+const { evaluatePausedConversation } = require('./settlementEvaluator');
 
 function isPureGreeting(text) {
   return /^(hi|hello|hey|good morning|good afternoon|good evening|greetings|start|yo|hola)[!.?\s]*$/i.test(
@@ -65,12 +66,20 @@ function classifyPurposeReply(text, interactiveId = null) {
 }
 
 class MessageProcessor {
-  constructor({ db, aiService, handoverService, whatsappClient, mediaService }) {
+  constructor({
+    db,
+    aiService,
+    handoverService,
+    whatsappClient,
+    mediaService,
+    settlementEvaluator = evaluatePausedConversation
+  }) {
     this.db = db;
     this.aiService = aiService;
     this.handoverService = handoverService;
     this.whatsappClient = whatsappClient;
     this.mediaService = mediaService;
+    this.settlementEvaluator = settlementEvaluator;
   }
 
   shouldSendWelcome(conversation) {
@@ -171,7 +180,8 @@ class MessageProcessor {
       name: incoming.senderName
     });
     let conversation = await this.db.getOrCreateConversation(customer.id);
-    const sendWelcome = this.shouldSendWelcome(conversation);
+    const previousLastMessageAt = conversation.last_message_at;
+    let sendWelcome = this.shouldSendWelcome(conversation);
 
     // 4. Normalize media / audio / document enquiries
     let effectiveText = incoming.text || '';
@@ -214,14 +224,80 @@ class MessageProcessor {
       rawPayload: incoming.raw || null
     });
 
-    // 6. Respect global or per-conversation automation pause (manual takeover)
+    // 6. Respect global pause, or evaluate whether a manually paused conversation has settled
     const globalPaused = Boolean(await this.db.getSetting('global_automation_paused', false));
-    if (globalPaused || conversation.automation_paused) {
+    if (globalPaused) {
       logger.info(
         { conversationId: conversation.id, globalPaused, convPaused: conversation.automation_paused },
-        'Automation paused; inbound message logged without auto-reply'
+        'Global automation paused; inbound message logged without auto-reply'
       );
       return { duplicate: false, paused: true, conversationId: conversation.id, replies: [] };
+    }
+
+    if (conversation.automation_paused) {
+      const recentMessages = await this.db.getRecentMessages(conversation.id, 14);
+      const historyWithoutLatest = recentMessages.slice(0, -1);
+      const evaluation = await this.settlementEvaluator({
+        recentMessages: historyWithoutLatest,
+        incomingText: effectiveText,
+        previousLastMessageAt
+      });
+
+      if (evaluation.decision === 'settle_silently') {
+        await this.db.updateConversation(conversation.id, {
+          automation_paused: false,
+          status: 'open',
+          handover_requested: false,
+          welcome_sent_at: null,
+          purpose_status: null
+        });
+        if (typeof this.db.resolveConversationHandoverEvents === 'function') {
+          await this.db.resolveConversationHandoverEvents(conversation.id);
+        }
+        logger.info(
+          { conversationId: conversation.id, reason: evaluation.reason, source: evaluation.source },
+          'Conversation settled; silently auto-resumed bot for next interaction'
+        );
+        return {
+          duplicate: false,
+          paused: false,
+          settled: true,
+          autoResumed: true,
+          settlementReason: evaluation.reason,
+          conversationId: conversation.id,
+          replies: []
+        };
+      }
+
+      if (evaluation.decision === 'resume_and_reply') {
+        conversation =
+          (await this.db.updateConversation(conversation.id, {
+            automation_paused: false,
+            status: 'open',
+            handover_requested: false,
+            welcome_sent_at: null,
+            purpose_status: null
+          })) || conversation;
+        if (typeof this.db.resolveConversationHandoverEvents === 'function') {
+          await this.db.resolveConversationHandoverEvents(conversation.id);
+        }
+        sendWelcome = true;
+        logger.info(
+          { conversationId: conversation.id, reason: evaluation.reason, source: evaluation.source },
+          'Previous discussion settled; auto-resuming bot and replying to fresh message'
+        );
+      } else {
+        logger.info(
+          {
+            conversationId: conversation.id,
+            globalPaused,
+            convPaused: conversation.automation_paused,
+            reason: evaluation.reason
+          },
+          'Automation paused; inbound message logged without auto-reply'
+        );
+        return { duplicate: false, paused: true, conversationId: conversation.id, replies: [] };
+      }
     }
 
     const replies = [];
@@ -508,6 +584,54 @@ class MessageProcessor {
       replies.push(out.saved.content);
       return { duplicate: false, conversationId: conversation.id, error: err.message, replies };
     }
+  }
+
+  /**
+   * Records a manual outbound message sent directly by the WhatsApp owner (Eric) from their phone.
+   * Only tracks contacts who already have a conversation so random personal contacts aren't added.
+   * Pauses automation while Eric is actively chatting so the bot never interrupts mid-conversation.
+   */
+  async processOwnerMessage(ownerMsg) {
+    if (!ownerMsg || !ownerMsg.to || !ownerMsg.text) {
+      return { ignored: true, reason: 'empty_owner_message' };
+    }
+
+    if (ownerMsg.waMessageId) {
+      const claimed = await this.db.claimWebhookMessageId(ownerMsg.waMessageId);
+      if (!claimed) {
+        return { duplicate: true, ignored: true };
+      }
+    }
+
+    const customer = await this.db.getCustomerByWaId(ownerMsg.waId || ownerMsg.to);
+    if (!customer) {
+      return { ignored: true, reason: 'no_existing_customer' };
+    }
+
+    const conversation = await this.db.getOrCreateConversation(customer.id);
+    await this.db.saveMessage({
+      conversationId: conversation.id,
+      waMessageId: ownerMsg.waMessageId,
+      direction: 'outbound',
+      senderType: 'human_admin',
+      messageType: ownerMsg.type || 'text',
+      content: ownerMsg.text,
+      deliveryStatus: 'sent',
+      rawPayload: ownerMsg.raw || null
+    });
+
+    if (!conversation.automation_paused) {
+      await this.db.updateConversation(conversation.id, {
+        automation_paused: true
+      });
+    }
+
+    logger.info(
+      { conversationId: conversation.id, customerPhone: customer.phone },
+      'Recorded manual owner WhatsApp message in conversation history'
+    );
+
+    return { recorded: true, conversationId: conversation.id };
   }
 
   async processStatusUpdates(statuses = []) {

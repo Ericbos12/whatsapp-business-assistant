@@ -380,6 +380,19 @@ class MemoryStore {
     return { ...ev };
   }
 
+  async resolveConversationHandoverEvents(conversationId) {
+    let count = 0;
+    const now = new Date().toISOString();
+    for (const ev of this.handoverEvents.values()) {
+      if (ev.conversation_id === conversationId && !ev.resolved) {
+        ev.resolved = true;
+        ev.resolved_at = now;
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   async listKnowledgeBase({ activeOnly = false } = {}) {
     let rows = Array.from(this.knowledgeBase.values());
     if (activeOnly) rows = rows.filter((r) => r.is_active);

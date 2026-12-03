@@ -35,9 +35,16 @@ async function start() {
   });
 
   if (isBaileys) {
-    await whatsappClient.start(async (incoming) => {
-      await services.messageProcessor.processIncomingMessage(incoming);
-    });
+    await whatsappClient.start(
+      async (incoming) => {
+        await services.messageProcessor.processIncomingMessage(incoming);
+      },
+      {
+        onOwnerMessage: async (ownerMsg) => {
+          await services.messageProcessor.processOwnerMessage(ownerMsg);
+        }
+      }
+    );
   } else if (!whatsappClient.isConfigured()) {
     console.log(
       'Cloud API mode active, but WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID are not set yet in .env.'

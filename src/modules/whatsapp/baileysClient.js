@@ -120,6 +120,69 @@ function parseBaileysMessage(msg) {
 }
 
 /**
+ * Parses a manual outbound message sent by the WhatsApp account owner (Eric) from their own phone/WhatsApp Web.
+ * Used to record owner replies in the conversation history so the bot can detect when a discussion is settled.
+ * Returns null for inbound messages, groups, status broadcasts, newsletters, or empty/unsupported payloads.
+ */
+function parseBaileysOwnerMessage(msg) {
+  if (!msg || !msg.key || !msg.message) return null;
+  if (!msg.key.fromMe) return null;
+
+  const remoteJid = String(msg.key.remoteJid || '');
+  if (
+    !remoteJid ||
+    remoteJid === 'status@broadcast' ||
+    remoteJid.endsWith('@g.us') ||
+    remoteJid.endsWith('@newsletter')
+  ) {
+    return null;
+  }
+
+  const phoneJid =
+    remoteJid.endsWith('@lid') && msg.key.remoteJidAlt ? String(msg.key.remoteJidAlt) : remoteJid;
+  const to = normalizePhone(phoneJid.split('@')[0]);
+  if (!to) return null;
+
+  let inner = msg.message;
+  if (inner.ephemeralMessage?.message) {
+    inner = inner.ephemeralMessage.message;
+  }
+
+  let text = '';
+  let type = 'text';
+  if (inner.conversation) {
+    text = cleanText(inner.conversation, 4000);
+  } else if (inner.extendedTextMessage?.text) {
+    text = cleanText(inner.extendedTextMessage.text, 4000);
+  } else if (inner.imageMessage) {
+    type = 'image';
+    text = cleanText(inner.imageMessage.caption || '[Owner sent an image]', 2000);
+  } else if (inner.documentMessage || inner.documentWithCaptionMessage?.message?.documentMessage) {
+    const doc = inner.documentMessage || inner.documentWithCaptionMessage.message.documentMessage;
+    type = 'document';
+    text = cleanText(doc.caption || `[Owner sent document "${doc.fileName || 'document'}"]`, 2000);
+  } else if (inner.audioMessage) {
+    type = 'audio';
+    text = '[Owner sent a voice/audio message]';
+  } else {
+    return null;
+  }
+
+  if (!text) return null;
+
+  return {
+    waMessageId: msg.key.id || null,
+    to,
+    waId: to,
+    remoteJid,
+    timestamp: msg.messageTimestamp ? String(msg.messageTimestamp) : null,
+    type,
+    text,
+    raw: msg
+  };
+}
+
+/**
  * Baileys-backed WhatsApp client with PostgreSQL session persistence (for 24/7 cloud hosting)
  * and browser-accessible pairing status / pairing-code generation via Admin Portal.
  */
@@ -143,8 +206,11 @@ class BaileysWhatsAppClient {
     this.reconnectTimer = null;
     this.pairingRequested = false;
     this.jidByPhone = new Map();
+    this.botSentMessageIds = new Map();
+    this.recentBotOutbounds = [];
     this.baileys = null;
     this.onIncomingMessage = null;
+    this.onOwnerMessage = null;
     this.clearAuthFn = null;
   }
 
@@ -173,11 +239,48 @@ class BaileysWhatsAppClient {
     return `${clean}@s.whatsapp.net`;
   }
 
-  async start(onIncomingMessage) {
+  async start(onIncomingMessage, { onOwnerMessage = null } = {}) {
     this.onIncomingMessage = onIncomingMessage;
+    this.onOwnerMessage = onOwnerMessage;
     this.stopping = false;
     this.baileys = await import('@whiskeysockets/baileys');
     await this.connectSocket();
+  }
+
+  pruneBotSentTracking() {
+    const cutoff = Date.now() - 5 * 60 * 1000;
+    for (const [id, ts] of this.botSentMessageIds.entries()) {
+      if (ts < cutoff) this.botSentMessageIds.delete(id);
+    }
+    const recentCutoff = Date.now() - 15 * 1000;
+    this.recentBotOutbounds = this.recentBotOutbounds.filter((item) => item.ts >= recentCutoff);
+  }
+
+  isBotSentMessage(rawMsg, parsedText = '') {
+    this.pruneBotSentTracking();
+    const id = rawMsg?.key?.id;
+    if (id && this.botSentMessageIds.has(id)) {
+      return true;
+    }
+    const remoteJid = String(rawMsg?.key?.remoteJid || '');
+    const cleanBody = cleanText(parsedText, 4096);
+    if (!cleanBody) return false;
+    return this.recentBotOutbounds.some(
+      (item) => item.jid === remoteJid && item.text === cleanBody
+    );
+  }
+
+  isSelfChat(remoteJid, normalizedTarget) {
+    const env = getEnv();
+    const selfPhone = normalizePhone(
+      (this.sock?.user?.id || '').split(':')[0].split('@')[0] ||
+        this.pairingPhoneNumber ||
+        env.developerWhatsappNumber
+    );
+    const selfLid = normalizePhone((this.sock?.user?.lid || '').split(':')[0].split('@')[0]);
+    const targetNum = normalizePhone(normalizedTarget || String(remoteJid || '').split('@')[0]);
+    if (!targetNum) return false;
+    return Boolean((selfPhone && targetNum === selfPhone) || (selfLid && targetNum === selfLid));
   }
 
   async loadAuthState() {
@@ -296,6 +399,22 @@ class BaileysWhatsAppClient {
 
       for (const rawMsg of messages) {
         try {
+          if (rawMsg?.key?.fromMe) {
+            const ownerMsg = parseBaileysOwnerMessage(rawMsg);
+            if (
+              ownerMsg &&
+              !this.isBotSentMessage(rawMsg, ownerMsg.text) &&
+              !this.isSelfChat(ownerMsg.remoteJid, ownerMsg.to) &&
+              typeof this.onOwnerMessage === 'function'
+            ) {
+              if (ownerMsg.remoteJid) {
+                this.jidByPhone.set(ownerMsg.to, ownerMsg.remoteJid);
+              }
+              await this.onOwnerMessage(ownerMsg);
+            }
+            continue;
+          }
+
           const parsed = parseBaileysMessage(rawMsg);
           if (!parsed) continue;
 
@@ -387,7 +506,13 @@ class BaileysWhatsAppClient {
       throw new Error('WhatsApp Baileys connection is not open yet');
     }
     const jid = this.resolveJid(toPhone);
-    const sent = await this.sock.sendMessage(jid, { text: cleanText(body, 4096) });
+    const cleanBody = cleanText(body, 4096);
+    this.pruneBotSentTracking();
+    this.recentBotOutbounds.push({ jid, text: cleanBody, ts: Date.now() });
+    const sent = await this.sock.sendMessage(jid, { text: cleanBody });
+    if (sent?.key?.id) {
+      this.botSentMessageIds.set(sent.key.id, Date.now());
+    }
     return { waMessageId: sent?.key?.id || null, raw: sent };
   }
 
@@ -451,5 +576,6 @@ class BaileysWhatsAppClient {
 
 module.exports = {
   BaileysWhatsAppClient,
-  parseBaileysMessage
+  parseBaileysMessage,
+  parseBaileysOwnerMessage
 };

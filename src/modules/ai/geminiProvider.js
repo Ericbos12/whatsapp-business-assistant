@@ -99,4 +99,55 @@ async function generateWithGemini({ systemPrompt, historyMessages, userMessage, 
   throw lastError || new Error('All Gemini models failed');
 }
 
-module.exports = { generateWithGemini };
+async function classifyJsonWithGemini({ systemPrompt, userPrompt, httpClient = axios }) {
+  const env = getEnv();
+  if (!env.geminiApiKey) {
+    throw new Error('GEMINI_API_KEY is not configured');
+  }
+
+  const candidateModels = Array.from(
+    new Set([env.geminiModel, ...DEFAULT_FALLBACK_MODELS].filter(Boolean))
+  );
+
+  let lastError = null;
+
+  for (const model of candidateModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
+    try {
+      const res = await httpClient.post(
+        url,
+        {
+          systemInstruction: {
+            parts: [{ text: systemPrompt }]
+          },
+          contents: [{ role: 'user', parts: [{ text: String(userPrompt || '').trim() }] }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 250,
+            responseMimeType: 'application/json'
+          }
+        },
+        {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: Math.min(env.aiTimeoutMs, 10000)
+        }
+      );
+
+      const parts = res.data?.candidates?.[0]?.content?.parts || [];
+      const rawText = stripCodeFences(parts.map((p) => p.text || '').join(''));
+      const parsed = safeJsonParse(rawText);
+      if (parsed && typeof parsed === 'object') {
+        return { ...parsed, provider: `gemini:${model}` };
+      }
+      lastError = new Error(`Gemini (${model}) returned invalid classifier JSON`);
+    } catch (err) {
+      const status = err.response?.status;
+      logger.warn({ model, status, err: err.message }, 'Gemini classifier attempt failed; trying next');
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('All Gemini classifier models failed');
+}
+
+module.exports = { generateWithGemini, classifyJsonWithGemini };

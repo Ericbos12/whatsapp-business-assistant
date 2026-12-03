@@ -75,7 +75,8 @@ function getEnv() {
     rateLimitMaxRequests: toInt(process.env.RATE_LIMIT_MAX_REQUESTS, 120),
     webhookRateLimitMax: toInt(process.env.WEBHOOK_RATE_LIMIT_MAX, 300),
     dataRetentionDays: toInt(process.env.DATA_RETENTION_DAYS, 90),
-    welcomeResetHours: toInt(process.env.WELCOME_RESET_HOURS, 72)
+    welcomeResetHours: toInt(process.env.WELCOME_RESET_HOURS, 72),
+    autoResumeInactivityHours: toInt(process.env.AUTO_RESUME_INACTIVITY_HOURS, 12)
   };
 }
 

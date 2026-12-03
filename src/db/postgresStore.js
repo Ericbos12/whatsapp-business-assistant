@@ -476,6 +476,17 @@ class PostgresStore {
     return res.rows[0] || null;
   }
 
+  async resolveConversationHandoverEvents(conversationId) {
+    const res = await this.pool.query(
+      `UPDATE handover_events
+       SET resolved = TRUE, resolved_at = NOW()
+       WHERE conversation_id = $1 AND resolved = FALSE
+       RETURNING id`,
+      [conversationId]
+    );
+    return res.rowCount || 0;
+  }
+
   // --- Knowledge Base ---
 
   async listKnowledgeBase({ activeOnly = false } = {}) {
