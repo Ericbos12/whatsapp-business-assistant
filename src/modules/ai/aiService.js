@@ -23,10 +23,20 @@ class AIService {
     customer = {},
     lead = null,
     conversation = {},
-    knowledgeBase = []
+    knowledgeBase = [],
+    products = [],
+    activeOrder = null
   }) {
     const env = getEnv();
-    const systemPrompt = buildSystemPrompt({ tenant, knowledgeBase, customer, lead, conversation });
+    const systemPrompt = buildSystemPrompt({
+      tenant,
+      knowledgeBase,
+      products,
+      activeOrder,
+      customer,
+      lead,
+      conversation
+    });
 
     const attemptOrder = [];
     if (env.aiProvider === 'gemini') {
@@ -67,6 +77,7 @@ class AIService {
       intent: raw?.intent || 'general',
       customer_updates: raw?.customer_updates && typeof raw.customer_updates === 'object' ? raw.customer_updates : {},
       lead_updates: raw?.lead_updates && typeof raw.lead_updates === 'object' ? raw.lead_updates : {},
+      order_action: raw?.order_action && typeof raw.order_action === 'object' ? raw.order_action : null,
       needs_handover: Boolean(raw?.needs_handover),
       handover_reason: raw?.handover_reason || null,
       show_service_list: Boolean(raw?.show_service_list),

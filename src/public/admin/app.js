@@ -26,7 +26,23 @@
     statConversations: document.getElementById('statConversations'),
     statNeedsHuman: document.getElementById('statNeedsHuman'),
     statLeads: document.getElementById('statLeads'),
+    statOrders: document.getElementById('statOrders'),
     statMessages: document.getElementById('statMessages'),
+    ordersRevenueSummary: document.getElementById('ordersRevenueSummary'),
+    orderStatusFilter: document.getElementById('orderStatusFilter'),
+    ordersTableBody: document.getElementById('ordersTableBody'),
+    catalogCountBadge: document.getElementById('catalogCountBadge'),
+    catalogList: document.getElementById('catalogList'),
+    productForm: document.getElementById('productForm'),
+    prodId: document.getElementById('prodId'),
+    prodName: document.getElementById('prodName'),
+    prodSku: document.getElementById('prodSku'),
+    prodPrice: document.getElementById('prodPrice'),
+    prodCategory: document.getElementById('prodCategory'),
+    prodStock: document.getElementById('prodStock'),
+    prodActive: document.getElementById('prodActive'),
+    prodDesc: document.getElementById('prodDesc'),
+    prodResetBtn: document.getElementById('prodResetBtn'),
     tabBtnClients: document.getElementById('tabBtnClients'),
     clientCountBadge: document.getElementById('clientCountBadge'),
     newClientKeyBox: document.getElementById('newClientKeyBox'),
@@ -85,7 +101,23 @@
     profWebhook: document.getElementById('profWebhook'),
     profWelcome: document.getElementById('profWelcome'),
     profInstructions: document.getElementById('profInstructions'),
-    profScreening: document.getElementById('profScreening')
+    profScreening: document.getElementById('profScreening'),
+    metaWebhookHelp: document.getElementById('metaWebhookHelp'),
+    paystackWebhookHelp: document.getElementById('paystackWebhookHelp'),
+    profWhatsappProvider: document.getElementById('profWhatsappProvider'),
+    profMetaPhoneId: document.getElementById('profMetaPhoneId'),
+    profMetaWabaId: document.getElementById('profMetaWabaId'),
+    profMetaAccessToken: document.getElementById('profMetaAccessToken'),
+    profMetaTokenStatus: document.getElementById('profMetaTokenStatus'),
+    profCommerceEnabled: document.getElementById('profCommerceEnabled'),
+    profCurrency: document.getElementById('profCurrency'),
+    profDeliveryFee: document.getElementById('profDeliveryFee'),
+    profPaystackSecret: document.getElementById('profPaystackSecret'),
+    profPaystackSecretStatus: document.getElementById('profPaystackSecretStatus'),
+    profPaystackPublic: document.getElementById('profPaystackPublic'),
+    profOrderAlertPhone: document.getElementById('profOrderAlertPhone'),
+    profPayLinkEnabled: document.getElementById('profPayLinkEnabled'),
+    profMomoDirectEnabled: document.getElementById('profMomoDirectEnabled')
   };
 
   els.adminKeyInput.value = state.adminKey;
@@ -142,6 +174,10 @@
     els.messageThread.innerHTML = '';
   }
 
+  function formatMoney(minor, currency = 'GHS') {
+    return `${String(currency || 'GHS').toUpperCase()} ${(Number(minor || 0) / 100).toFixed(2)}`;
+  }
+
   function populateProfileForm(tenant) {
     if (!tenant) return;
     els.profileTenantIdBadge.textContent = tenant.id;
@@ -154,6 +190,26 @@
     els.profWelcome.value = tenant.welcome_message || '';
     els.profInstructions.value = tenant.system_instructions || '';
     els.profScreening.checked = Boolean(tenant.purpose_screening_enabled);
+
+    els.profWhatsappProvider.value = tenant.whatsapp_provider || 'inherit';
+    els.profMetaPhoneId.value = tenant.meta_phone_number_id || '';
+    els.profMetaWabaId.value = tenant.meta_waba_id || '';
+    els.profMetaAccessToken.value = '';
+    els.profMetaTokenStatus.textContent = tenant.has_meta_access_token ? '(saved)' : '(not set)';
+
+    els.profCommerceEnabled.checked = Boolean(tenant.commerce_enabled);
+    els.profCurrency.value = tenant.currency || 'GHS';
+    els.profDeliveryFee.value = ((Number(tenant.delivery_fee_minor || 0)) / 100).toFixed(2);
+    els.profPaystackSecret.value = '';
+    els.profPaystackSecretStatus.textContent = tenant.has_paystack_secret_key ? '(saved)' : '(using global / not set)';
+    els.profPaystackPublic.value = tenant.paystack_public_key || '';
+    els.profOrderAlertPhone.value = tenant.order_alert_phone || '';
+    els.profPayLinkEnabled.checked = tenant.payment_link_enabled !== false;
+    els.profMomoDirectEnabled.checked = tenant.momo_direct_enabled !== false;
+
+    const origin = window.location.origin;
+    els.metaWebhookHelp.textContent = `Meta Webhook Callback URL: ${origin}/webhook`;
+    els.paystackWebhookHelp.textContent = `Paystack Webhook URL: ${origin}/webhooks/paystack/${tenant.id}`;
   }
 
   async function loadSession() {
@@ -300,7 +356,10 @@
     els.statConversations.textContent = data.stats.totalConversations;
     els.statNeedsHuman.textContent = data.stats.needsHumanAttention;
     els.statLeads.textContent = data.stats.totalLeads;
+    els.statOrders.textContent = data.stats.paidOrders ?? 0;
     els.statMessages.textContent = data.stats.totalMessages;
+    const activeCurrency = data.tenant?.currency || 'GHS';
+    els.ordersRevenueSummary.textContent = `Total Orders: ${data.stats.totalOrders ?? 0} • Paid: ${data.stats.paidOrders ?? 0} • Revenue: ${formatMoney(data.stats.paidRevenueMinor ?? 0, activeCurrency)}`;
 
     state.globalPaused = Boolean(data.settings.global_automation_paused);
     els.globalPauseBtn.textContent = state.globalPaused ? 'Resume Bot AI' : 'Pause Bot AI';
@@ -460,10 +519,114 @@
     }
   }
 
+  async function loadCatalog() {
+    const data = await api('/products');
+    const items = data.products || [];
+    els.catalogCountBadge.textContent = `${items.length} ${items.length === 1 ? 'item' : 'items'}`;
+    els.catalogList.innerHTML = '';
+    if (items.length === 0) {
+      els.catalogList.innerHTML = '<p class="muted">No products added yet. Add items on the right so customers can browse and order via WhatsApp.</p>';
+      return;
+    }
+    for (const p of items) {
+      const div = document.createElement('div');
+      div.className = 'list-item';
+      const stockLabel = p.stock_quantity === null || p.stock_quantity === undefined ? 'Unlimited' : `${p.stock_quantity} in stock`;
+      div.innerHTML = `
+        <div class="list-item-head">
+          <span><strong>${escapeHtml(p.name)}</strong> (${formatMoney(p.price_minor, p.currency)})</span>
+          <span class="badge">${escapeHtml(p.category || 'General')}</span>
+        </div>
+        <p class="muted">SKU: ${escapeHtml(p.sku)} • ${stockLabel} • ${p.is_active ? 'Active' : 'Hidden'}</p>
+        ${p.description ? `<p class="muted">${escapeHtml(p.description)}</p>` : ''}
+        <div class="inline-actions" style="margin-top:0.4rem;">
+          <button type="button" class="btn btn-sm" data-action="edit">Edit</button>
+          <button type="button" class="btn btn-sm btn-danger" data-action="delete">Delete</button>
+        </div>
+      `;
+      div.querySelector('[data-action="edit"]').addEventListener('click', () => {
+        els.prodId.value = p.id;
+        els.prodName.value = p.name;
+        els.prodSku.value = p.sku || '';
+        els.prodPrice.value = ((Number(p.price_minor || 0)) / 100).toFixed(2);
+        els.prodCategory.value = p.category || 'General';
+        els.prodStock.value = p.stock_quantity ?? '';
+        els.prodActive.checked = Boolean(p.is_active);
+        els.prodDesc.value = p.description || '';
+      });
+      div.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+        if (!confirm(`Delete "${p.name}" from the catalog?`)) return;
+        try {
+          await api(`/products/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+          showBanner(`Deleted "${p.name}".`);
+          await loadCatalog();
+        } catch (err) {
+          showBanner(err.message, true);
+        }
+      });
+      els.catalogList.appendChild(div);
+    }
+  }
+
+  async function loadOrders() {
+    const statusFilter = els.orderStatusFilter.value;
+    const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    const data = await api(`/orders${qs}`);
+    const orders = data.orders || [];
+    els.ordersTableBody.innerHTML = '';
+    if (orders.length === 0) {
+      els.ordersTableBody.innerHTML = '<tr><td colspan="5" class="muted">No orders yet for this bot.</td></tr>';
+      return;
+    }
+    const statuses = ['draft', 'awaiting_payment', 'paid', 'preparing', 'out_for_delivery', 'completed', 'cancelled'];
+    for (const o of orders) {
+      const tr = document.createElement('tr');
+      const itemsHtml = (o.items || [])
+        .map((it) => `${it.quantity}x ${escapeHtml(it.product_name)}`)
+        .join('<br />');
+      const opts = statuses
+        .map((s) => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s}</option>`)
+        .join('');
+      const fulfill =
+        o.fulfillment_type === 'pickup'
+          ? 'Pickup'
+          : `Delivery${o.delivery_address ? `: ${escapeHtml(o.delivery_address)}` : ''}`;
+      tr.innerHTML = `
+        <td><strong>${escapeHtml(o.order_number)}</strong><br /><span class="muted">${new Date(o.created_at).toLocaleString()}</span></td>
+        <td>${escapeHtml(o.customer_name || 'Customer')}<br /><span class="muted">${escapeHtml(o.customer_phone || '')}</span></td>
+        <td>${itemsHtml || '<span class="muted">—</span>'}<br /><span class="muted">${fulfill}</span></td>
+        <td><strong>${formatMoney(o.total_minor, o.currency)}</strong><br /><span class="badge ${o.payment_status === 'paid' ? 'connected' : ''}">${escapeHtml(o.payment_status)}</span>${o.payment_method ? `<br /><span class="muted">${escapeHtml(o.payment_method)}</span>` : ''}</td>
+        <td>
+          <select class="order-status-select">${opts}</select>
+        </td>
+      `;
+      tr.querySelector('.order-status-select').addEventListener('change', async (e) => {
+        try {
+          await api(`/orders/${encodeURIComponent(o.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: e.target.value, notifyCustomer: true })
+          });
+          showBanner(`Order ${o.order_number} updated to "${e.target.value}" and customer notified.`);
+          await Promise.all([loadOrders(), loadOverview()]);
+        } catch (err) {
+          showBanner(err.message, true);
+        }
+      });
+      els.ordersTableBody.appendChild(tr);
+    }
+  }
+
   async function refreshAll() {
     try {
       await loadSession();
-      const tasks = [loadOverview(), loadConversations(), loadLeads(), loadKnowledge()];
+      const tasks = [
+        loadOverview(),
+        loadConversations(),
+        loadOrders(),
+        loadCatalog(),
+        loadLeads(),
+        loadKnowledge()
+      ];
       if (state.role === 'master') {
         tasks.push(loadTenantsList());
       }
@@ -600,14 +763,66 @@
           notification_webhook_url: els.profWebhook.value.trim(),
           welcome_message: els.profWelcome.value.trim(),
           system_instructions: els.profInstructions.value.trim(),
-          purpose_screening_enabled: els.profScreening.checked
+          purpose_screening_enabled: els.profScreening.checked,
+          whatsapp_provider: els.profWhatsappProvider.value,
+          meta_phone_number_id: els.profMetaPhoneId.value.trim(),
+          meta_waba_id: els.profMetaWabaId.value.trim(),
+          meta_access_token: els.profMetaAccessToken.value.trim() || undefined,
+          commerce_enabled: els.profCommerceEnabled.checked,
+          currency: els.profCurrency.value,
+          delivery_fee: els.profDeliveryFee.value,
+          paystack_secret_key: els.profPaystackSecret.value.trim() || undefined,
+          paystack_public_key: els.profPaystackPublic.value.trim(),
+          order_alert_phone: els.profOrderAlertPhone.value.trim(),
+          payment_link_enabled: els.profPayLinkEnabled.checked,
+          momo_direct_enabled: els.profMomoDirectEnabled.checked
         })
       });
-      showBanner('Bot profile & behavior settings saved.');
+      showBanner('Bot profile, Meta Cloud API & Payment settings saved.');
       await refreshAll();
     } catch (err) {
       showBanner(err.message, true);
     }
+  });
+
+  els.orderStatusFilter.addEventListener('change', () => loadOrders().catch(() => {}));
+
+  els.productForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const id = els.prodId.value.trim();
+      const payload = {
+        name: els.prodName.value.trim(),
+        sku: els.prodSku.value.trim() || undefined,
+        price: els.prodPrice.value,
+        category: els.prodCategory.value.trim() || 'General',
+        stock_quantity: els.prodStock.value === '' ? null : Number(els.prodStock.value),
+        is_active: els.prodActive.checked,
+        description: els.prodDesc.value.trim()
+      };
+      if (id) {
+        await api(`/products/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+      } else {
+        await api('/products', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+      }
+      els.productForm.reset();
+      els.prodId.value = '';
+      showBanner('Product saved to catalog.');
+      await loadCatalog();
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  });
+
+  els.prodResetBtn.addEventListener('click', () => {
+    els.productForm.reset();
+    els.prodId.value = '';
   });
 
   els.globalPauseBtn.addEventListener('click', async () => {

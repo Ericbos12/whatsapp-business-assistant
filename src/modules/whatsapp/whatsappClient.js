@@ -4,24 +4,47 @@ const { normalizePhone, cleanText } = require('../../utils/sanitize');
 const { logger } = require('../../utils/logger');
 
 class WhatsAppClient {
-  constructor({ httpClient = axios } = {}) {
+  constructor({ httpClient = axios, phoneNumberId = null, accessToken = null, apiVersion = null } = {}) {
     this.http = httpClient;
+    this.phoneNumberIdOverride = phoneNumberId ? String(phoneNumberId).trim() : null;
+    this.accessTokenOverride = accessToken ? String(accessToken).trim() : null;
+    this.apiVersionOverride = apiVersion ? String(apiVersion).trim() : null;
+  }
+
+  getCredentials() {
+    const env = getEnv();
+    return {
+      phoneNumberId: this.phoneNumberIdOverride || env.whatsappPhoneNumberId,
+      accessToken: this.accessTokenOverride || env.whatsappAccessToken,
+      apiVersion: this.apiVersionOverride || env.whatsappApiVersion || 'v21.0'
+    };
   }
 
   isConfigured() {
-    const env = getEnv();
-    return Boolean(env.whatsappAccessToken && env.whatsappPhoneNumberId);
+    const { phoneNumberId, accessToken } = this.getCredentials();
+    return Boolean(accessToken && phoneNumberId);
+  }
+
+  getConnectionStatus() {
+    const { phoneNumberId } = this.getCredentials();
+    const configured = this.isConfigured();
+    return {
+      provider: 'cloud_api',
+      connected: configured,
+      state: configured ? 'open' : 'disconnected',
+      phoneNumberId: phoneNumberId || null
+    };
   }
 
   getMessagesUrl() {
-    const env = getEnv();
-    return `https://graph.facebook.com/${env.whatsappApiVersion}/${env.whatsappPhoneNumberId}/messages`;
+    const { apiVersion, phoneNumberId } = this.getCredentials();
+    return `https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`;
   }
 
   getHeaders() {
-    const env = getEnv();
+    const { accessToken } = this.getCredentials();
     return {
-      Authorization: `Bearer ${env.whatsappAccessToken}`,
+      Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json'
     };
   }
@@ -125,6 +148,47 @@ class WhatsAppClient {
     });
   }
 
+  /**
+   * Sends an official Meta Cloud API Call-To-Action URL button (ideal for Paystack Checkout Links).
+   */
+  async sendInteractiveCtaUrl(
+    toPhone,
+    { headerText = '', bodyText, footerText = '', buttonText = 'Pay Now', url }
+  ) {
+    const to = normalizePhone(toPhone);
+    const cleanUrl = String(url || '').trim();
+    if (!cleanUrl) {
+      return this.sendText(to, bodyText);
+    }
+
+    const interactive = {
+      type: 'cta_url',
+      body: { text: cleanText(bodyText, 1024) },
+      action: {
+        name: 'cta_url',
+        parameters: {
+          display_text: cleanText(buttonText, 20) || 'Pay Now',
+          url: cleanUrl
+        }
+      }
+    };
+
+    if (headerText) {
+      interactive.header = { type: 'text', text: cleanText(headerText, 60) };
+    }
+    if (footerText) {
+      interactive.footer = { text: cleanText(footerText, 60) };
+    }
+
+    return this.postMessage({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'interactive',
+      interactive
+    });
+  }
+
   async markRead(waMessageId) {
     if (!this.isConfigured() || !waMessageId) return;
     try {
@@ -146,24 +210,21 @@ class WhatsAppClient {
   }
 
   async getMediaMetadata(mediaId) {
-    const env = getEnv();
-    if (!env.whatsappAccessToken || !mediaId) {
+    const { accessToken, apiVersion } = this.getCredentials();
+    if (!accessToken || !mediaId) {
       throw new Error('Cannot fetch media metadata without WHATSAPP_ACCESS_TOKEN and mediaId');
     }
-    const res = await this.http.get(
-      `https://graph.facebook.com/${env.whatsappApiVersion}/${mediaId}`,
-      {
-        headers: { Authorization: `Bearer ${env.whatsappAccessToken}` },
-        timeout: 15000
-      }
-    );
+    const res = await this.http.get(`https://graph.facebook.com/${apiVersion}/${mediaId}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 15000
+    });
     return res.data;
   }
 
   async downloadMediaBuffer(mediaUrl) {
-    const env = getEnv();
+    const { accessToken } = this.getCredentials();
     const res = await this.http.get(mediaUrl, {
-      headers: { Authorization: `Bearer ${env.whatsappAccessToken}` },
+      headers: { Authorization: `Bearer ${accessToken}` },
       responseType: 'arraybuffer',
       timeout: 25000
     });

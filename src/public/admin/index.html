@@ -37,15 +37,18 @@
       <div class="stat-card"><span class="stat-label">Conversations</span><strong id="statConversations">0</strong></div>
       <div class="stat-card alert"><span class="stat-label">Needs Human</span><strong id="statNeedsHuman">0</strong></div>
       <div class="stat-card"><span class="stat-label">Project Leads</span><strong id="statLeads">0</strong></div>
+      <div class="stat-card"><span class="stat-label">Paid Orders</span><strong id="statOrders">0</strong></div>
       <div class="stat-card"><span class="stat-label">Messages</span><strong id="statMessages">0</strong></div>
     </section>
 
     <nav class="tabs">
       <button id="tabBtnClients" class="tab hidden" data-tab="clients">Client Bots</button>
       <button class="tab active" data-tab="conversations">Conversations</button>
+      <button class="tab" data-tab="orders">Orders & Payments</button>
+      <button class="tab" data-tab="catalog">Product Catalog</button>
       <button class="tab" data-tab="leads">Leads & Enquiries</button>
       <button class="tab" data-tab="knowledge">Services & Knowledge Base</button>
-      <button class="tab" data-tab="whatsapp">WhatsApp Link & Bot Settings</button>
+      <button class="tab" data-tab="whatsapp">Meta Cloud API & Bot Settings</button>
     </nav>
 
     <div id="statusBanner" class="banner hidden"></div>
@@ -148,6 +151,94 @@
         <form id="manualReplyForm" class="reply-form hidden">
           <input id="manualReplyInput" type="text" placeholder="Type a manual reply (pauses AI for this chat)..." required />
           <button type="submit" class="btn btn-primary">Send Reply</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ORDERS & PAYMENTS TAB -->
+    <section id="tab-orders" class="panel hidden">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Customer Orders & Payments</h2>
+            <p id="ordersRevenueSummary" class="muted">Paid revenue: GHS 0.00</p>
+          </div>
+          <div class="inline-actions">
+            <select id="orderStatusFilter">
+              <option value="">All Statuses</option>
+              <option value="awaiting_payment">Awaiting Payment</option>
+              <option value="paid">Paid</option>
+              <option value="preparing">Preparing</option>
+              <option value="out_for_delivery">Out for Delivery</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order #</th>
+                <th>Customer</th>
+                <th>Items & Delivery</th>
+                <th>Total & Payment</th>
+                <th>Status (Auto-notifies Customer)</th>
+              </tr>
+            </thead>
+            <tbody id="ordersTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PRODUCT CATALOG TAB -->
+    <section id="tab-catalog" class="panel grid-2 hidden">
+      <div class="card">
+        <div class="card-header">
+          <h2>Live Product / Menu Catalog</h2>
+          <span id="catalogCountBadge" class="badge">0 items</span>
+        </div>
+        <div id="catalogList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Add / Edit Product</h2>
+        </div>
+        <form id="productForm" class="stack-form">
+          <input id="prodId" type="hidden" />
+          <div class="grid-form-2">
+            <label>Product Name *
+              <input id="prodName" type="text" placeholder="e.g. Jollof Rice & Grilled Chicken" required />
+            </label>
+            <label>SKU (auto if blank)
+              <input id="prodSku" type="text" placeholder="e.g. jollof-chicken" />
+            </label>
+          </div>
+          <div class="grid-form-2">
+            <label>Price (e.g. 65.00) *
+              <input id="prodPrice" type="number" step="0.01" min="0" placeholder="65.00" required />
+            </label>
+            <label>Category
+              <input id="prodCategory" type="text" placeholder="e.g. Meals, Drinks, Shoes" value="General" />
+            </label>
+          </div>
+          <div class="grid-form-2">
+            <label>Stock Quantity (blank = unlimited)
+              <input id="prodStock" type="number" min="0" placeholder="Unlimited" />
+            </label>
+            <label class="checkbox-label" style="margin-top:1.5rem;">
+              <input id="prodActive" type="checkbox" checked /> Active (available to order)
+            </label>
+          </div>
+          <label>Short Description (optional)
+            <textarea id="prodDesc" rows="2" placeholder="Served with coleslaw and shito..."></textarea>
+          </label>
+          <div class="inline-actions">
+            <button type="submit" class="btn btn-primary">Save Product</button>
+            <button type="button" id="prodResetBtn" class="btn">Clear</button>
+          </div>
         </form>
       </div>
     </section>
@@ -274,6 +365,74 @@
             <input id="profScreening" type="checkbox" />
             Enable "Business vs. Something Else" personal-chat screening
           </label>
+
+          <hr style="border:0; border-top:1px solid #334155; margin:0.5rem 0;" />
+          <h3 style="margin:0.25rem 0;">Official Meta WhatsApp Cloud API (Multi-Tenant)</h3>
+          <p id="metaWebhookHelp" class="muted" style="margin:0;"></p>
+          <div class="grid-form-2">
+            <label>WhatsApp Connection Mode
+              <select id="profWhatsappProvider">
+                <option value="inherit">Inherit Global (.env)</option>
+                <option value="cloud_api">Official Meta Cloud API</option>
+                <option value="baileys">Baileys (QR / Pairing Code)</option>
+              </select>
+            </label>
+            <label>Meta Phone Number ID
+              <input id="profMetaPhoneId" type="text" placeholder="e.g. 123456789012345" />
+            </label>
+          </div>
+          <div class="grid-form-2">
+            <label>Meta WABA ID (optional)
+              <input id="profMetaWabaId" type="text" placeholder="WhatsApp Business Account ID" />
+            </label>
+            <label>Meta System User Access Token <span id="profMetaTokenStatus" class="muted"></span>
+              <input id="profMetaAccessToken" type="password" placeholder="Leave blank to keep saved / global token" />
+            </label>
+          </div>
+
+          <hr style="border:0; border-top:1px solid #334155; margin:0.5rem 0;" />
+          <h3 style="margin:0.25rem 0;">Automated Ordering &amp; Paystack Payments</h3>
+          <p id="paystackWebhookHelp" class="muted" style="margin:0;"></p>
+          <label class="checkbox-label">
+            <input id="profCommerceEnabled" type="checkbox" />
+            Enable Automated Order Taking, Catalog &amp; Payments for this bot
+          </label>
+          <div class="grid-form-2">
+            <label>Currency
+              <select id="profCurrency">
+                <option value="GHS">GHS (Ghana Cedis)</option>
+                <option value="NGN">NGN (Nigerian Naira)</option>
+                <option value="KES">KES (Kenyan Shilling)</option>
+                <option value="ZAR">ZAR (South African Rand)</option>
+                <option value="USD">USD (US Dollar)</option>
+              </select>
+            </label>
+            <label>Default Delivery Fee (e.g. 20.00)
+              <input id="profDeliveryFee" type="number" step="0.01" min="0" value="0" />
+            </label>
+          </div>
+          <div class="grid-form-2">
+            <label>Paystack Secret Key <span id="profPaystackSecretStatus" class="muted"></span>
+              <input id="profPaystackSecret" type="password" placeholder="sk_live_... or sk_test_... (leave blank to keep)" />
+            </label>
+            <label>Paystack Public Key (optional)
+              <input id="profPaystackPublic" type="text" placeholder="pk_live_... or pk_test_..." />
+            </label>
+          </div>
+          <label>Order Paid Alert WhatsApp Number (defaults to Handover Number)
+            <input id="profOrderAlertPhone" type="text" placeholder="e.g. 233241234567" />
+          </label>
+          <div class="grid-form-2">
+            <label class="checkbox-label">
+              <input id="profPayLinkEnabled" type="checkbox" checked />
+              Allow Paystack Payment Link (MoMo + Card)
+            </label>
+            <label class="checkbox-label">
+              <input id="profMomoDirectEnabled" type="checkbox" checked />
+              Allow Direct Mobile Money Prompt
+            </label>
+          </div>
+
           <div class="inline-actions">
             <button type="submit" class="btn btn-primary">Save Bot Settings</button>
           </div>

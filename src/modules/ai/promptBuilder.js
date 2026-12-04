@@ -45,7 +45,50 @@ function formatKnownContext({ customer, lead, conversation }) {
   return lines.length > 0 ? lines.join('\n') : '- None collected yet.';
 }
 
-function buildClientTenantPrompt({ tenant, knowledgeBase = [], customer = {}, lead = null, conversation = {} }) {
+function formatProductCatalog(products = []) {
+  const active = products.filter((p) => p.is_active !== false);
+  if (active.length === 0) return '';
+  return active
+    .map((p) => {
+      const price = `${String(p.currency || 'GHS').toUpperCase()} ${(Number(p.price_minor || 0) / 100).toFixed(2)}`;
+      const stock =
+        p.stock_quantity === null || p.stock_quantity === undefined
+          ? 'In stock'
+          : p.stock_quantity > 0
+            ? `${p.stock_quantity} left`
+            : 'OUT OF STOCK';
+      return `- [${p.sku}] ${p.name} (${p.category || 'General'}): ${price} (${stock})${
+        p.description ? ` — ${p.description}` : ''
+      }`;
+    })
+    .join('\n');
+}
+
+function formatActiveOrderContext(activeOrder) {
+  if (!activeOrder) return '';
+  const cur = String(activeOrder.currency || 'GHS').toUpperCase();
+  const fmt = (m) => `${cur} ${(Number(m || 0) / 100).toFixed(2)}`;
+  const items = (activeOrder.items || [])
+    .map((it) => `  * ${it.quantity}x ${it.product_name} (${fmt(it.line_total_minor)})`)
+    .join('\n');
+  return [
+    `- Active Order #: ${activeOrder.order_number} (Status: ${activeOrder.status}, Payment: ${activeOrder.payment_status})`,
+    items || '  * (empty)',
+    `- Total: ${fmt(activeOrder.total_minor)} | Fulfillment: ${activeOrder.fulfillment_type}${
+      activeOrder.delivery_address ? ` (${activeOrder.delivery_address})` : ''
+    }`
+  ].join('\n');
+}
+
+function buildClientTenantPrompt({
+  tenant,
+  knowledgeBase = [],
+  products = [],
+  activeOrder = null,
+  customer = {},
+  lead = null,
+  conversation = {}
+}) {
   const businessName = tenant.name || 'Our Business';
   const ownerName = tenant.owner_name || 'the business owner';
   const botRole = tenant.bot_role || 'customer support and enquiry assistant';
@@ -54,6 +97,13 @@ function buildClientTenantPrompt({ tenant, knowledgeBase = [], customer = {}, le
     : '';
   const screeningRule = tenant.purpose_screening_enabled
     ? `- If a contact clarifies that their message is personal or unrelated to ${businessName}, politely tell them ${ownerName} will reach out shortly and set "needs_handover": true with "handover_reason": "Personal / non-business enquiry for ${ownerName}".`
+    : '';
+  const commerceSection = tenant.commerce_enabled
+    ? `\nLIVE PRODUCT CATALOG (OFFICIAL PRICES — NEVER INVENT PRICES OR ITEMS):\n${
+        formatProductCatalog(products) || '(No active catalog items configured yet.)'
+      }\n${
+        activeOrder ? `\nCUSTOMER'S CURRENT ORDER / CART:\n${formatActiveOrderContext(activeOrder)}\n` : ''
+      }\nAUTOMATED ORDERING & PAYSTACK PAYMENT RULES:\n- When the customer asks to see the menu/catalog/products, set "order_action": { "type": "show_catalog" }.\n- When the customer wants to order specific items from the Live Product Catalog above, set "order_action": { "type": "upsert_items", "items": [{ "sku": "<exact sku>", "name": "<exact name>", "quantity": 1 }], "fulfillment_type": "delivery|pickup", "delivery_address": null }. NEVER compute totals yourself—the backend calculates exact prices and sends the summary & payment buttons.\n- When the customer gives their delivery address or chooses pickup for their active order, set "order_action": { "type": "set_delivery", "fulfillment_type": "delivery|pickup", "delivery_address": "..." }.\n- When the customer confirms checkout, set "order_action": { "type": "confirm_order" }.\n- When the customer asks to pay by payment link/card, set "order_action": { "type": "choose_payment_link" }.\n- When the customer asks to pay by direct Mobile Money prompt, set "order_action": { "type": "start_momo", "momo_phone": "<phone or null>", "momo_provider": "mtn|vod|tgo|null" }.\n- When the customer asks to cancel or check their order status, use "cancel_order" or "check_order_status".\n`
     : '';
 
   return `You are the official AI-powered WhatsApp Business Assistant for ${businessName} (${botRole}), supporting ${ownerName}.
@@ -77,7 +127,7 @@ ENQUIRY & LEAD CAPTURE (ASK ONLY 1-2 QUESTIONS AT A TIME; NEVER REPEAT KNOWN DET
 
 APPROVED BUSINESS KNOWLEDGE BASE (LATEST LIVE DATA):
 ${formatKnowledgeBase(knowledgeBase)}
-
+${commerceSection}
 ALREADY KNOWN CUSTOMER & ENQUIRY CONTEXT:
 ${formatKnownContext({ customer, lead, conversation })}
 
@@ -85,7 +135,7 @@ OUTPUT FORMAT (STRICT JSON ONLY):
 Return ONLY valid JSON with this exact schema:
 {
   "reply": "Your natural WhatsApp response text to the customer",
-  "intent": "greeting|services|pricing|payment|discovery|handover|general|unknown",
+  "intent": "greeting|services|pricing|payment|order|discovery|handover|general|unknown",
   "customer_updates": {
     "name": null,
     "email": null,
@@ -104,6 +154,14 @@ Return ONLY valid JSON with this exact schema:
     "developer_contact_approved": null,
     "ready_for_summary": false
   },
+  "order_action": {
+    "type": "none",
+    "items": [],
+    "fulfillment_type": null,
+    "delivery_address": null,
+    "momo_phone": null,
+    "momo_provider": null
+  },
   "needs_handover": false,
   "handover_reason": null,
   "show_service_list": false,
@@ -111,9 +169,17 @@ Return ONLY valid JSON with this exact schema:
 }`;
 }
 
-function buildSystemPrompt({ tenant = null, knowledgeBase = [], customer = {}, lead = null, conversation = {} }) {
+function buildSystemPrompt({
+  tenant = null,
+  knowledgeBase = [],
+  products = [],
+  activeOrder = null,
+  customer = {},
+  lead = null,
+  conversation = {}
+}) {
   if (tenant && tenant.id && tenant.id !== 'default') {
-    return buildClientTenantPrompt({ tenant, knowledgeBase, customer, lead, conversation });
+    return buildClientTenantPrompt({ tenant, knowledgeBase, products, activeOrder, customer, lead, conversation });
   }
 
   const extraInstructions = tenant?.system_instructions

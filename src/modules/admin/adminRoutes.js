@@ -11,14 +11,39 @@ function csvEscape(value) {
 
 function sanitizeTenantForResponse(tenant, { includeKey = false } = {}) {
   if (!tenant) return null;
-  const copy = { ...tenant };
+  const copy = {
+    ...tenant,
+    has_meta_access_token: Boolean(tenant.meta_access_token),
+    has_paystack_secret_key: Boolean(tenant.paystack_secret_key)
+  };
+  delete copy.meta_access_token;
+  delete copy.paystack_secret_key;
   if (!includeKey) {
     delete copy.admin_api_key;
   }
   return copy;
 }
 
-function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
+function parsePriceMinorInput(body = {}) {
+  if (body.price_minor !== undefined && body.price_minor !== null && body.price_minor !== '') {
+    return Number.parseInt(body.price_minor, 10);
+  }
+  if (body.price !== undefined && body.price !== null && body.price !== '') {
+    return Math.round(Number.parseFloat(body.price) * 100);
+  }
+  if (body.price_major !== undefined && body.price_major !== null && body.price_major !== '') {
+    return Math.round(Number.parseFloat(body.price_major) * 100);
+  }
+  return NaN;
+}
+
+function createAdminRouter({
+  db,
+  whatsappClient,
+  whatsappManager = null,
+  orderService = null,
+  paymentService = null
+}) {
   const router = express.Router();
 
   // Protect all Admin API routes (supports Master Admin + Scoped Client Bot keys)
@@ -172,6 +197,24 @@ function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
         welcome_message: welcomeMessage,
         system_instructions: systemInstructions,
         purpose_screening_enabled: Boolean(body.purpose_screening_enabled),
+        whatsapp_provider: body.whatsapp_provider || 'inherit',
+        meta_phone_number_id: body.meta_phone_number_id || null,
+        meta_waba_id: body.meta_waba_id || null,
+        meta_access_token: body.meta_access_token || null,
+        commerce_enabled: Boolean(body.commerce_enabled),
+        currency: body.currency || 'GHS',
+        delivery_fee_minor:
+          body.delivery_fee_minor !== undefined
+            ? Number.parseInt(body.delivery_fee_minor, 10) || 0
+            : body.delivery_fee !== undefined
+              ? Math.round((Number.parseFloat(body.delivery_fee) || 0) * 100)
+              : 0,
+        payment_provider: body.payment_provider || 'paystack',
+        paystack_secret_key: body.paystack_secret_key || null,
+        paystack_public_key: body.paystack_public_key || null,
+        payment_link_enabled: body.payment_link_enabled !== false,
+        momo_direct_enabled: body.momo_direct_enabled !== false,
+        order_alert_phone: body.order_alert_phone || null,
         is_active: body.is_active !== false
       });
 
@@ -214,12 +257,24 @@ function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
 
   router.patch('/tenants/:tenantId', requireMaster, async (req, res, next) => {
     try {
-      const updated = await db.updateTenant(req.params.tenantId, req.body || {});
+      const body = { ...(req.body || {}) };
+      if (body.delivery_fee !== undefined && body.delivery_fee_minor === undefined) {
+        body.delivery_fee_minor = Math.round((Number.parseFloat(body.delivery_fee) || 0) * 100);
+      }
+      // Preserve saved secrets when empty string is sent from forms unless explicitly clearing
+      if (body.meta_access_token === '') delete body.meta_access_token;
+      if (body.paystack_secret_key === '') delete body.paystack_secret_key;
+
+      const updated = await db.updateTenant(req.params.tenantId, body);
       if (!updated) return res.status(404).json({ error: 'Client bot not found' });
 
       if (whatsappManager) {
         if (updated.is_active) {
-          await whatsappManager.startTenant(updated);
+          if (typeof whatsappManager.refreshTenantClient === 'function') {
+            await whatsappManager.refreshTenantClient(updated);
+          } else {
+            await whatsappManager.startTenant(updated);
+          }
         } else {
           await whatsappManager.stopTenant(updated.id, { clearAuth: false });
         }
@@ -232,6 +287,9 @@ function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
         }
       });
     } catch (err) {
+      if (/already assigned/i.test(err.message)) {
+        return res.status(400).json({ error: err.message });
+      }
       next(err);
     }
   });
@@ -265,7 +323,7 @@ function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
     }
   });
 
-  // Update the currently active bot's business profile (allowed for both Master and Scoped Client)
+  // Update the currently active bot's business profile, Meta Cloud API & Commerce/Paystack settings
   router.patch('/bot-profile', async (req, res, next) => {
     try {
       const tenantId = resolveTenantId(req);
@@ -279,15 +337,48 @@ function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
         notification_email: body.notification_email,
         welcome_message: body.welcome_message,
         system_instructions: body.system_instructions,
-        purpose_screening_enabled: body.purpose_screening_enabled
+        purpose_screening_enabled: body.purpose_screening_enabled,
+        whatsapp_provider: body.whatsapp_provider,
+        meta_phone_number_id: body.meta_phone_number_id,
+        meta_waba_id: body.meta_waba_id,
+        commerce_enabled: body.commerce_enabled,
+        currency: body.currency,
+        delivery_fee_minor:
+          body.delivery_fee_minor !== undefined
+            ? Number.parseInt(body.delivery_fee_minor, 10) || 0
+            : body.delivery_fee !== undefined
+              ? Math.round((Number.parseFloat(body.delivery_fee) || 0) * 100)
+              : undefined,
+        payment_provider: body.payment_provider,
+        paystack_public_key: body.paystack_public_key,
+        payment_link_enabled: body.payment_link_enabled,
+        momo_direct_enabled: body.momo_direct_enabled,
+        order_alert_phone: body.order_alert_phone
       };
+      if (body.meta_access_token && String(body.meta_access_token).trim()) {
+        allowedPatch.meta_access_token = body.meta_access_token;
+      }
+      if (body.paystack_secret_key && String(body.paystack_secret_key).trim()) {
+        allowedPatch.paystack_secret_key = body.paystack_secret_key;
+      }
+
       const updated = await db.updateTenant(tenantId, allowedPatch);
       if (!updated) return res.status(404).json({ error: 'Bot profile not found' });
 
+      if (whatsappManager && typeof whatsappManager.refreshTenantClient === 'function') {
+        await whatsappManager.refreshTenantClient(updated);
+      }
+
       res.json({
-        tenant: sanitizeTenantForResponse(updated, { includeKey: req.adminAuth?.role === 'master' })
+        tenant: {
+          ...sanitizeTenantForResponse(updated, { includeKey: req.adminAuth?.role === 'master' }),
+          whatsapp: getStatusForTenant(updated.id)
+        }
       });
     } catch (err) {
+      if (/already assigned/i.test(err.message)) {
+        return res.status(400).json({ error: err.message });
+      }
       next(err);
     }
   });
@@ -668,6 +759,198 @@ function createAdminRouter({ db, whatsappClient, whatsappManager = null }) {
       res.json({ deleted: true, slug: req.params.slug });
     } catch (err) {
       next(err);
+    }
+  });
+
+  // --- Product Catalog (Scoped per Client Bot) ---
+
+  router.get('/products', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const activeOnly = req.query.active === 'true';
+      const products = await db.listProducts({ tenantId, activeOnly });
+      res.json({ tenantId, products });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/products', async (req, res) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const body = req.body || {};
+      const priceMinor = parsePriceMinorInput(body);
+      if (!cleanText(body.name) || !Number.isFinite(priceMinor) || priceMinor < 0) {
+        return res.status(400).json({ error: 'Valid product name and non-negative price are required' });
+      }
+      const product = await db.upsertProduct({
+        tenantId,
+        sku: body.sku,
+        name: body.name,
+        description: body.description,
+        category: body.category || 'General',
+        price_minor: priceMinor,
+        currency: body.currency,
+        stock_quantity: body.stock_quantity,
+        is_active: body.is_active !== false,
+        sort_order: body.sort_order ?? 50
+      });
+      res.status(201).json({ product });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.put('/products/:id', async (req, res) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const body = req.body || {};
+      const priceMinor = parsePriceMinorInput(body);
+      if (!cleanText(body.name) || !Number.isFinite(priceMinor) || priceMinor < 0) {
+        return res.status(400).json({ error: 'Valid product name and non-negative price are required' });
+      }
+      const product = await db.upsertProduct({
+        id: req.params.id,
+        tenantId,
+        sku: body.sku,
+        name: body.name,
+        description: body.description,
+        category: body.category || 'General',
+        price_minor: priceMinor,
+        currency: body.currency,
+        stock_quantity: body.stock_quantity,
+        is_active: body.is_active !== false,
+        sort_order: body.sort_order ?? 50
+      });
+      res.json({ product });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.delete('/products/:id', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const deleted = await db.deleteProduct(req.params.id, tenantId);
+      if (!deleted) return res.status(404).json({ error: 'Product not found' });
+      res.json({ deleted: true, id: req.params.id });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Orders Management & Fulfillment Updates (Scoped per Client Bot) ---
+
+  router.get('/orders', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const status = req.query.status ? String(req.query.status).trim() : null;
+      const paymentStatus = req.query.payment_status ? String(req.query.payment_status).trim() : null;
+      const orders = await db.listOrders({ tenantId, status, paymentStatus, limit: 200 });
+      res.json({ tenantId, orders });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/orders/:id', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const order = await db.getOrderById(req.params.id, tenantId);
+      if (!order) return res.status(404).json({ error: 'Order not found' });
+      res.json({ order });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/orders/:id', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const body = req.body || {};
+      const allowedStatuses = [
+        'draft',
+        'awaiting_payment',
+        'paid',
+        'preparing',
+        'out_for_delivery',
+        'completed',
+        'cancelled'
+      ];
+      if (body.status && !allowedStatuses.includes(body.status)) {
+        return res.status(400).json({ error: `Invalid order status. Allowed: ${allowedStatuses.join(', ')}` });
+      }
+      const patch = {};
+      if (body.status !== undefined) patch.status = body.status;
+      if (body.payment_status !== undefined) patch.payment_status = body.payment_status;
+      if (body.delivery_address !== undefined) patch.delivery_address = body.delivery_address;
+      if (body.customer_notes !== undefined) patch.customer_notes = body.customer_notes;
+      if (body.status === 'paid' && !body.payment_status) {
+        patch.payment_status = 'paid';
+        patch.paid_at = new Date().toISOString();
+      }
+
+      const updated = await db.updateOrder(req.params.id, patch, tenantId);
+      if (!updated) return res.status(404).json({ error: 'Order not found' });
+
+      let customerNotification = { sent: false };
+      if (body.status && body.notifyCustomer !== false && orderService) {
+        const tenant = await db.getTenantById(tenantId);
+        customerNotification = await orderService.notifyCustomerOrderStatusUpdate({
+          tenant,
+          order: updated
+        });
+      }
+
+      res.json({ order: updated, customerNotification });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/orders/:id/payment-link', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      if (!paymentService) {
+        return res.status(503).json({ error: 'Payment service is unavailable' });
+      }
+      const [tenant, order] = await Promise.all([
+        db.getTenantById(tenantId),
+        db.getOrderById(req.params.id, tenantId)
+      ]);
+      if (!order) return res.status(404).json({ error: 'Order not found' });
+
+      const customer = {
+        id: order.customer_id,
+        name: order.customer_name,
+        phone: order.customer_phone,
+        wa_id: order.customer_wa_id,
+        email: order.customer_email
+      };
+      const result = await paymentService.createPaymentLink({ tenant, order, customer });
+
+      let sentToCustomer = false;
+      if (req.body?.sendWhatsApp !== false && order.customer_phone) {
+        const client = getClientForTenant(tenantId);
+        if (client?.isConfigured?.()) {
+          const text = `💳 Payment link for order *${result.order.order_number}*: ${result.paymentUrl}`;
+          if (typeof client.sendInteractiveCtaUrl === 'function') {
+            await client.sendInteractiveCtaUrl(order.customer_phone, {
+              headerText: `Order ${result.order.order_number}`,
+              bodyText: `Please complete your payment for order *${result.order.order_number}* using the button below.`,
+              buttonText: 'Pay Now',
+              url: result.paymentUrl
+            });
+          } else {
+            await client.sendText(order.customer_phone, text);
+          }
+          sentToCustomer = true;
+        }
+      }
+
+      res.json({ ...result, sentToCustomer });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
     }
   });
 

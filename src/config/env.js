@@ -70,6 +70,12 @@ function getEnv() {
     adminUsername: String(process.env.ADMIN_USERNAME || 'admin').trim(),
     adminPassword: String(process.env.ADMIN_PASSWORD || '').trim(),
 
+    // Public URL & Payments (Paystack)
+    publicBaseUrl: String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
+    paystackSecretKey: String(process.env.PAYSTACK_SECRET_KEY || '').trim(),
+    paystackPublicKey: String(process.env.PAYSTACK_PUBLIC_KEY || '').trim(),
+    paystackDefaultEmailDomain: String(process.env.PAYSTACK_DEFAULT_EMAIL_DOMAIN || 'orders.whatsapp-bot.local').trim(),
+
     // Rate Limiting & Data Retention
     rateLimitWindowMs: toInt(process.env.RATE_LIMIT_WINDOW_MS, 60000),
     rateLimitMaxRequests: toInt(process.env.RATE_LIMIT_MAX_REQUESTS, 120),

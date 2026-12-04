@@ -1,10 +1,20 @@
 const { BaileysWhatsAppClient } = require('./baileysClient');
+const { WhatsAppClient } = require('./whatsappClient');
+const { getEnv } = require('../../config/env');
 const { logger } = require('../../utils/logger');
 
+function tenantUsesCloudApi(tenant) {
+  const pref = String(tenant?.whatsapp_provider || 'inherit').trim().toLowerCase();
+  if (pref === 'cloud_api') return true;
+  if (pref === 'baileys') return false;
+  if (tenant?.meta_phone_number_id) return true;
+  return getEnv().whatsappProvider === 'cloud_api';
+}
+
 /**
- * Multi-tenant Baileys WhatsApp session manager.
- * Maintains an isolated BaileysWhatsAppClient socket per client bot (tenant_id),
- * backed by PostgreSQL (`baileys_auth_state.session_id`) or per-tenant filesystem folders.
+ * Multi-tenant WhatsApp session manager supporting both:
+ *  - Official Meta WhatsApp Cloud API (per-tenant Phone Number ID + Access Token)
+ *  - Baileys direct WhatsApp Web sessions (isolated per tenant_id)
  */
 class BaileysSessionManager {
   constructor({ db, defaultClient = null, clientFactory = null, autoStartSockets = true } = {}) {
@@ -12,15 +22,23 @@ class BaileysSessionManager {
     this.clients = new Map();
     this.defaultClient = defaultClient;
     this.autoStartSockets = autoStartSockets;
+    this.hasCustomFactory = Boolean(clientFactory);
     this.clientFactory =
       clientFactory ||
-      ((tenant) =>
-        new BaileysWhatsAppClient({
+      ((tenant) => {
+        if (tenantUsesCloudApi(tenant)) {
+          return new WhatsAppClient({
+            phoneNumberId: tenant.meta_phone_number_id || null,
+            accessToken: tenant.meta_access_token || null
+          });
+        }
+        return new BaileysWhatsAppClient({
           db: this.db,
           sessionId: tenant.id,
           pairingPhoneNumber: tenant.pairing_phone || (tenant.id === 'default' ? null : ''),
           handoverPhone: tenant.handover_phone || null
-        }));
+        });
+      });
     this.onIncomingMessage = null;
     this.onOwnerMessage = null;
 
@@ -100,13 +118,39 @@ class BaileysSessionManager {
     return client;
   }
 
+  async refreshTenantClient(tenantOrId) {
+    const tenant =
+      typeof tenantOrId === 'string' ? await this.db.getTenantById(tenantOrId) : tenantOrId;
+    if (!tenant) return null;
+    if (this.hasCustomFactory && this.clients.has(tenant.id)) {
+      return this.clients.get(tenant.id);
+    }
+    const existing = this.clients.get(tenant.id);
+    if (existing && typeof existing.stop === 'function' && tenantUsesCloudApi(tenant)) {
+      try {
+        await existing.stop();
+      } catch (err) {
+        logger.warn({ tenantId: tenant.id, err: err.message }, 'Error stopping Baileys client on provider switch');
+      }
+    }
+    if (tenantUsesCloudApi(tenant)) {
+      const nextClient = new WhatsAppClient({
+        phoneNumberId: tenant.meta_phone_number_id || null,
+        accessToken: tenant.meta_access_token || null
+      });
+      this.clients.set(tenant.id, nextClient);
+      return nextClient;
+    }
+    return this.startTenant(tenant);
+  }
+
   async startTenant(tenantOrId) {
     const tenant =
       typeof tenantOrId === 'string' ? await this.db.getTenantById(tenantOrId) : tenantOrId;
     if (!tenant || tenant.is_active === false) return null;
 
     const client = await this.ensureClient(tenant);
-    if (!this.autoStartSockets || typeof client.start !== 'function') {
+    if (tenantUsesCloudApi(tenant) || !this.autoStartSockets || typeof client.start !== 'function') {
       return client;
     }
 

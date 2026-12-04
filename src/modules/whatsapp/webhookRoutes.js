@@ -5,9 +5,18 @@ const { webhookSignatureMiddleware } = require('../../middleware/webhookSignatur
 const { createWebhookRateLimiter } = require('../../middleware/rateLimiter');
 const { parseWebhookPayload } = require('./messageParser');
 
-function createWebhookRouter({ messageProcessor }) {
+function createWebhookRouter({ db = null, messageProcessor }) {
   const router = express.Router();
   const webhookLimiter = createWebhookRateLimiter();
+
+  async function resolveTenantIdForPhoneNumberId(phoneNumberId) {
+    if (!phoneNumberId || !db || typeof db.getTenantByMetaPhoneNumberId !== 'function') {
+      return 'default';
+    }
+    const matched = await db.getTenantByMetaPhoneNumberId(phoneNumberId);
+    if (matched) return matched.id;
+    return 'default';
+  }
 
   // Official Meta WhatsApp Cloud API webhook verification handshake
   router.get('/', (req, res) => {
@@ -25,7 +34,7 @@ function createWebhookRouter({ messageProcessor }) {
     return res.status(403).type('text/plain').send('Verification failed');
   });
 
-  // Official Meta WhatsApp Cloud API incoming events
+  // Official Meta WhatsApp Cloud API incoming events (supports multi-tenant routing via metadata.phone_number_id)
   router.post('/', webhookLimiter, webhookSignatureMiddleware, async (req, res, next) => {
     try {
       const payload = req.body;
@@ -43,7 +52,11 @@ function createWebhookRouter({ messageProcessor }) {
         }
         const results = [];
         for (const msg of messages) {
-          const result = await messageProcessor.processIncomingMessage(msg);
+          const tenantId = await resolveTenantIdForPhoneNumberId(msg.phoneNumberId);
+          const result = await messageProcessor.processIncomingMessage({
+            ...msg,
+            tenantId
+          });
           results.push(result);
         }
         return results;

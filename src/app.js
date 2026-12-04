@@ -12,6 +12,9 @@ const { NotificationService } = require('./modules/notification/notificationServ
 const { HandoverService } = require('./modules/handover/handoverService');
 const { MessageProcessor } = require('./modules/conversation/messageProcessor');
 const { createWebhookRouter } = require('./modules/whatsapp/webhookRoutes');
+const { PaymentService } = require('./modules/payments/paymentService');
+const { createPaymentRouter } = require('./modules/payments/paymentRoutes');
+const { OrderService } = require('./modules/orders/orderService');
 const { createAdminRouter } = require('./modules/admin/adminRoutes');
 
 /**
@@ -24,7 +27,9 @@ function createApp({
   whatsappManager = null,
   aiService = new AIService(),
   notificationService = null,
-  mediaService = null
+  mediaService = null,
+  paymentService = null,
+  orderService = null
 } = {}) {
   if (!db) {
     throw new Error('createApp requires a database store instance');
@@ -45,6 +50,22 @@ function createApp({
       whatsappClient,
       whatsappManager: resolvedManager
     });
+  const resolvedPayment =
+    paymentService ||
+    new PaymentService({
+      db,
+      whatsappClient,
+      whatsappManager: resolvedManager,
+      notificationService: resolvedNotification
+    });
+  const resolvedOrder =
+    orderService ||
+    new OrderService({
+      db,
+      paymentService: resolvedPayment,
+      whatsappClient,
+      whatsappManager: resolvedManager
+    });
   const handoverService = new HandoverService({ db, notificationService: resolvedNotification });
   const messageProcessor = new MessageProcessor({
     db,
@@ -52,7 +73,8 @@ function createApp({
     handoverService,
     whatsappClient,
     whatsappManager: resolvedManager,
-    mediaService: resolvedMedia
+    mediaService: resolvedMedia,
+    orderService: resolvedOrder
   });
 
   resolvedManager.setHandlers({
@@ -116,8 +138,11 @@ function createApp({
     }
   });
 
-  // Official Meta WhatsApp Cloud API webhook routes (routes to default tenant)
-  app.use('/webhook', createWebhookRouter({ messageProcessor }));
+  // Official Meta WhatsApp Cloud API webhook routes (multi-tenant routing by phone_number_id)
+  app.use('/webhook', createWebhookRouter({ db, messageProcessor }));
+
+  // Paystack payment webhooks & checkout callback landing page
+  app.use('/', createPaymentRouter({ paymentService: resolvedPayment }));
 
   // Authenticated Admin REST API (general rate limit + brute-force auth lock + no-store caching)
   app.use(
@@ -129,7 +154,13 @@ function createApp({
     },
     createGeneralRateLimiter(),
     createAuthFailureRateLimiter(),
-    createAdminRouter({ db, whatsappClient, whatsappManager: resolvedManager })
+    createAdminRouter({
+      db,
+      whatsappClient,
+      whatsappManager: resolvedManager,
+      orderService: resolvedOrder,
+      paymentService: resolvedPayment
+    })
   );
 
   // Serve ONLY the Admin Web Dashboard static assets (explicitly deny dotfiles & indexing)
@@ -156,6 +187,8 @@ function createApp({
       notificationService: resolvedNotification,
       handoverService,
       mediaService: resolvedMedia,
+      paymentService: resolvedPayment,
+      orderService: resolvedOrder,
       messageProcessor
     }
   };

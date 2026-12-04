@@ -15,6 +15,9 @@ function parseWebhookPayload(payload) {
       const value = change?.value;
       if (!value) continue;
 
+      const phoneNumberId = cleanText(value.metadata?.phone_number_id || '', 120) || null;
+      const displayPhoneNumber = normalizePhone(value.metadata?.display_phone_number || '') || null;
+
       // Build lookup map of WhatsApp contact profile names
       const contactsByWaId = {};
       for (const c of value.contacts || []) {
@@ -31,6 +34,8 @@ function parseWebhookPayload(payload) {
           recipientId: normalizePhone(st.recipient_id || ''),
           status: cleanText(st.status || '', 40),
           timestamp: st.timestamp || null,
+          phoneNumberId,
+          displayPhoneNumber,
           errors: Array.isArray(st.errors) ? st.errors : []
         });
       }
@@ -45,6 +50,8 @@ function parseWebhookPayload(payload) {
           from,
           waId: from,
           senderName,
+          phoneNumberId,
+          displayPhoneNumber,
           timestamp: msg.timestamp || null,
           type: msg.type || 'unknown',
           text: '',

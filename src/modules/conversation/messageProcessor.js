@@ -104,6 +104,7 @@ class MessageProcessor {
     whatsappClient,
     whatsappManager = null,
     mediaService,
+    orderService = null,
     settlementEvaluator = evaluatePausedConversation
   }) {
     this.db = db;
@@ -112,6 +113,7 @@ class MessageProcessor {
     this.whatsappClient = whatsappClient;
     this.whatsappManager = whatsappManager;
     this.mediaService = mediaService;
+    this.orderService = orderService;
     this.settlementEvaluator = settlementEvaluator;
   }
 
@@ -121,6 +123,16 @@ class MessageProcessor {
       this.whatsappManager?.getClient(tid) ||
       (tid === 'default' ? this.whatsappClient : null)
     );
+  }
+
+  async resolveClientForTenant(tenant) {
+    const tid = tenant?.id || 'default';
+    const existing = this.getClientForTenant(tid);
+    if (existing) return existing;
+    if (this.whatsappManager && typeof this.whatsappManager.ensureClient === 'function') {
+      return this.whatsappManager.ensureClient(tenant);
+    }
+    return tid === 'default' ? this.whatsappClient : null;
   }
 
   buildTenantWelcomeMessage(tenant) {
@@ -155,10 +167,20 @@ class MessageProcessor {
     return hoursSinceWelcome >= env.welcomeResetHours && hoursSinceLastMsg >= env.welcomeResetHours;
   }
 
-  async dispatchOutbound({ tenantId = 'default', to, conversationId, text, interactiveMode = 'text' }) {
+  async dispatchOutbound({
+    tenantId = 'default',
+    tenant = null,
+    to,
+    conversationId,
+    text,
+    interactiveMode = 'text',
+    interactivePayload = null
+  }) {
     let sendResult = { waMessageId: null };
     let deliveryStatus = 'logged';
-    const client = this.getClientForTenant(tenantId);
+    const client = tenant
+      ? await this.resolveClientForTenant(tenant)
+      : this.getClientForTenant(tenantId);
 
     if (client?.isConfigured()) {
       try {
@@ -182,6 +204,16 @@ class MessageProcessor {
             buttonText: 'Explore Services',
             sections: SERVICE_LIST_SECTIONS
           });
+        } else if (interactiveMode === 'custom_buttons' && Array.isArray(interactivePayload?.buttons)) {
+          sendResult = await client.sendInteractiveButtons(to, text, interactivePayload.buttons);
+        } else if (interactiveMode === 'custom_list' && Array.isArray(interactivePayload?.sections)) {
+          sendResult = await client.sendInteractiveList(to, interactivePayload);
+        } else if (
+          interactiveMode === 'cta_url' &&
+          interactivePayload?.url &&
+          typeof client.sendInteractiveCtaUrl === 'function'
+        ) {
+          sendResult = await client.sendInteractiveCtaUrl(to, interactivePayload);
         } else {
           sendResult = await client.sendText(to, text);
         }
@@ -233,7 +265,7 @@ class MessageProcessor {
       is_active: true
     };
     const isDefaultTenant = tenant.id === 'default';
-    const client = this.getClientForTenant(tenant.id);
+    const client = await this.resolveClientForTenant(tenant);
 
     // 1. Duplicate webhook message protection (scoped per tenant)
     if (incoming.waMessageId) {
@@ -466,10 +498,24 @@ class MessageProcessor {
       if (isPureGreeting(effectiveText)) {
         const welcomeOut = await this.dispatchOutbound({
           tenantId: tenant.id,
+          tenant,
           to: customer.phone,
           conversationId: conversation.id,
           text: this.buildTenantWelcomeMessage(tenant),
-          interactiveMode: isDefaultTenant ? 'welcome_buttons' : 'text'
+          interactiveMode: isDefaultTenant
+            ? 'welcome_buttons'
+            : tenant.commerce_enabled
+              ? 'custom_buttons'
+              : 'text',
+          interactivePayload:
+            !isDefaultTenant && tenant.commerce_enabled
+              ? {
+                  buttons: [
+                    { id: 'catalog_show', title: 'Browse Menu' },
+                    { id: 'order_status', title: 'Track My Order' }
+                  ]
+                }
+              : null
         });
         replies.push(welcomeOut.saved.content);
         return {
@@ -642,11 +688,68 @@ class MessageProcessor {
       };
     }
 
+    // 9.5. Handle automated commerce (Catalog, Cart, Checkout, Payment Link, Direct MoMo) when enabled
+    if (tenant.commerce_enabled && this.orderService) {
+      try {
+        const commerceOutcome = await this.orderService.handleIncomingCommerce({
+          tenant,
+          customer,
+          conversation,
+          text: effectiveText,
+          interactiveId: incoming.interactiveId
+        });
+        if (commerceOutcome && commerceOutcome.text) {
+          const out = await this.dispatchOutbound({
+            tenantId: tenant.id,
+            tenant,
+            to: customer.phone,
+            conversationId: conversation.id,
+            text: commerceOutcome.text,
+            interactiveMode: commerceOutcome.interactiveMode || 'text',
+            interactivePayload: commerceOutcome.interactivePayload || null
+          });
+          replies.push(out.saved.content);
+          return {
+            duplicate: false,
+            conversationId: conversation.id,
+            intent: 'order',
+            order: commerceOutcome.order || null,
+            replies
+          };
+        }
+      } catch (commerceErr) {
+        logger.warn(
+          { tenantId: tenant.id, err: commerceErr.message, conversationId: conversation.id },
+          'Commerce flow error; notifying customer cleanly'
+        );
+        const out = await this.dispatchOutbound({
+          tenantId: tenant.id,
+          tenant,
+          to: customer.phone,
+          conversationId: conversation.id,
+          text: `⚠️ ${commerceErr.message}`
+        });
+        replies.push(out.saved.content);
+        return {
+          duplicate: false,
+          conversationId: conversation.id,
+          intent: 'order_error',
+          replies
+        };
+      }
+    }
+
     // 10. Generate grounded AI response with full per-user memory & tenant knowledge base
     try {
-      const [recentMessages, knowledgeBase] = await Promise.all([
+      const [recentMessages, knowledgeBase, products, activeOrder] = await Promise.all([
         this.db.getRecentMessages(conversation.id, env.aiMaxHistoryMessages),
-        this.db.listKnowledgeBase({ tenantId: tenant.id, activeOnly: true })
+        this.db.listKnowledgeBase({ tenantId: tenant.id, activeOnly: true }),
+        tenant.commerce_enabled && typeof this.db.listProducts === 'function'
+          ? this.db.listProducts({ tenantId: tenant.id, activeOnly: true })
+          : Promise.resolve([]),
+        tenant.commerce_enabled && typeof this.db.getActiveOrderForConversation === 'function'
+          ? this.db.getActiveOrderForConversation(conversation.id, tenant.id)
+          : Promise.resolve(null)
       ]);
 
       // Exclude the just-saved inbound message from history so it isn't duplicated
@@ -659,7 +762,9 @@ class MessageProcessor {
         customer,
         lead: existingLead,
         conversation,
-        knowledgeBase
+        knowledgeBase,
+        products,
+        activeOrder
       });
 
       // Persist extracted customer info
@@ -742,9 +847,46 @@ class MessageProcessor {
         };
       }
 
+      // If AI emitted a structured order_action for a commerce-enabled tenant, execute it server-side
+      if (
+        tenant.commerce_enabled &&
+        this.orderService &&
+        aiResult.order_action &&
+        aiResult.order_action.type &&
+        aiResult.order_action.type !== 'none'
+      ) {
+        const actionOutcome = await this.orderService.applyAiOrderAction({
+          tenant,
+          customer: updatedCustomer,
+          conversation,
+          orderAction: aiResult.order_action
+        });
+        if (actionOutcome && actionOutcome.text) {
+          const out = await this.dispatchOutbound({
+            tenantId: tenant.id,
+            tenant,
+            to: updatedCustomer.phone,
+            conversationId: conversation.id,
+            text: actionOutcome.text,
+            interactiveMode: actionOutcome.interactiveMode || 'text',
+            interactivePayload: actionOutcome.interactivePayload || null
+          });
+          replies.push(out.saved.content);
+          return {
+            duplicate: false,
+            conversationId: conversation.id,
+            intent: aiResult.intent || 'order',
+            provider: aiResult.provider,
+            order: actionOutcome.order || null,
+            replies
+          };
+        }
+      }
+
       // Send AI response (with interactive service list for default tenant when exploring services)
       const out = await this.dispatchOutbound({
         tenantId: tenant.id,
+        tenant,
         to: updatedCustomer.phone,
         conversationId: conversation.id,
         text: aiResult.reply || FALLBACK_ERROR_MESSAGE,

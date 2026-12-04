@@ -40,11 +40,10 @@ async function start() {
     console.log('==============================================================');
   });
 
-  if (isBaileys) {
-    await services.whatsappManager.startAll();
-  } else if (!whatsappClient.isConfigured()) {
+  await services.whatsappManager.startAll();
+  if (!isBaileys && !whatsappClient.isConfigured()) {
     console.log(
-      'Cloud API mode active, but WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID are not set yet in .env.'
+      'Cloud API mode active, but WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID are not set yet in .env (per-tenant Meta credentials can still be configured in Admin Portal).'
     );
   }
 

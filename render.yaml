@@ -11,6 +11,24 @@ services:
         value: postgres
       - key: WHATSAPP_PROVIDER
         value: baileys
+      - key: WHATSAPP_API_VERSION
+        value: v21.0
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        generateValue: true
+      - key: WHATSAPP_VERIFY_SIGNATURE
+        value: "true"
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: PAYSTACK_PUBLIC_KEY
+        sync: false
       - key: AI_PROVIDER
         value: gemini
       - key: DATABASE_URL

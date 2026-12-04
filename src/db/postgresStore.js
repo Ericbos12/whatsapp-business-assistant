@@ -5,6 +5,39 @@ function generateTenantApiKey() {
   return `bot_${crypto.randomBytes(20).toString('hex')}`;
 }
 
+function generateOrderNumber() {
+  const d = new Date();
+  const ymd = `${String(d.getUTCFullYear()).slice(-2)}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(
+    d.getUTCDate()
+  ).padStart(2, '0')}`;
+  const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `ORD-${ymd}-${rand}`;
+}
+
+function normalizeSku(sku, fallbackName = '') {
+  const raw = cleanText(sku || fallbackName, 64)
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return raw || `item-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+function normalizeCurrency(currency, fallback = 'GHS') {
+  const c = String(currency || fallback || 'GHS')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, 5);
+  return c || 'GHS';
+}
+
+function normalizeWhatsappProvider(provider, fallback = 'inherit') {
+  const p = String(provider || fallback || 'inherit')
+    .trim()
+    .toLowerCase();
+  return ['inherit', 'cloud_api', 'baileys'].includes(p) ? p : 'inherit';
+}
+
 /**
  * PostgreSQL-backed multi-tenant repository store.
  * Every query is parameterized to prevent SQL injection and strictly scoped by tenant_id.
@@ -48,6 +81,16 @@ class PostgresStore {
     return res.rows[0] || null;
   }
 
+  async getTenantByMetaPhoneNumberId(phoneNumberId) {
+    const cleanId = cleanText(phoneNumberId, 120);
+    if (!cleanId) return null;
+    const res = await this.pool.query(
+      'SELECT * FROM tenants WHERE meta_phone_number_id = $1 AND is_active = TRUE',
+      [cleanId]
+    );
+    return res.rows[0] || null;
+  }
+
   async createTenant({
     id,
     name,
@@ -60,6 +103,19 @@ class PostgresStore {
     welcome_message = null,
     system_instructions = null,
     purpose_screening_enabled = false,
+    whatsapp_provider = 'inherit',
+    meta_phone_number_id = null,
+    meta_waba_id = null,
+    meta_access_token = null,
+    commerce_enabled = false,
+    currency = 'GHS',
+    delivery_fee_minor = 0,
+    payment_provider = 'paystack',
+    paystack_secret_key = null,
+    paystack_public_key = null,
+    payment_link_enabled = true,
+    momo_direct_enabled = true,
+    order_alert_phone = null,
     is_active = true,
     admin_api_key = null
   }) {
@@ -77,9 +133,18 @@ class PostgresStore {
       `INSERT INTO tenants (
          id, name, owner_name, bot_role, pairing_phone, handover_phone,
          notification_webhook_url, notification_email, welcome_message,
-         system_instructions, purpose_screening_enabled, admin_api_key, is_active, updated_at
+         system_instructions, purpose_screening_enabled,
+         whatsapp_provider, meta_phone_number_id, meta_waba_id, meta_access_token,
+         commerce_enabled, currency, delivery_fee_minor, payment_provider,
+         paystack_secret_key, paystack_public_key, payment_link_enabled,
+         momo_direct_enabled, order_alert_phone,
+         admin_api_key, is_active, updated_at
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW())
+       VALUES (
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
+         $12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,
+         $25,$26,NOW()
+       )
        RETURNING *`,
       [
         slug,
@@ -93,6 +158,19 @@ class PostgresStore {
         cleanText(welcome_message, 2000) || null,
         cleanText(system_instructions, 4000) || null,
         Boolean(purpose_screening_enabled),
+        normalizeWhatsappProvider(whatsapp_provider, 'inherit'),
+        cleanText(meta_phone_number_id, 120) || null,
+        cleanText(meta_waba_id, 120) || null,
+        cleanText(meta_access_token, 1000) || null,
+        Boolean(commerce_enabled),
+        normalizeCurrency(currency, 'GHS'),
+        Math.max(0, Number.parseInt(delivery_fee_minor, 10) || 0),
+        cleanText(payment_provider, 40) || 'paystack',
+        cleanText(paystack_secret_key, 400) || null,
+        cleanText(paystack_public_key, 400) || null,
+        payment_link_enabled !== false,
+        momo_direct_enabled !== false,
+        normalizePhone(order_alert_phone) || null,
         apiKey,
         Boolean(is_active)
       ]
@@ -133,6 +211,19 @@ class PostgresStore {
       system_instructions: (v) => cleanText(v, 4000) || null,
       purpose_screening_enabled: (v) => Boolean(v),
       automation_paused: (v) => Boolean(v),
+      whatsapp_provider: (v) => normalizeWhatsappProvider(v, 'inherit'),
+      meta_phone_number_id: (v) => cleanText(v, 120) || null,
+      meta_waba_id: (v) => cleanText(v, 120) || null,
+      meta_access_token: (v) => cleanText(v, 1000) || null,
+      commerce_enabled: (v) => Boolean(v),
+      currency: (v) => normalizeCurrency(v, 'GHS'),
+      delivery_fee_minor: (v) => Math.max(0, Number.parseInt(v, 10) || 0),
+      payment_provider: (v) => cleanText(v, 40) || 'paystack',
+      paystack_secret_key: (v) => cleanText(v, 400) || null,
+      paystack_public_key: (v) => cleanText(v, 400) || null,
+      payment_link_enabled: (v) => Boolean(v),
+      momo_direct_enabled: (v) => Boolean(v),
+      order_alert_phone: (v) => normalizePhone(v) || null,
       is_active: (v) => Boolean(v)
     };
 
@@ -763,6 +854,471 @@ class PostgresStore {
     return res.rowCount > 0;
   }
 
+  // --- Products / Catalog ---
+
+  async listProducts({ tenantId = 'default', activeOnly = false, category = null } = {}) {
+    const where = ['tenant_id = $1'];
+    const values = [tenantId || 'default'];
+    let idx = 2;
+    if (activeOnly) where.push('is_active = TRUE');
+    if (category) {
+      where.push(`LOWER(category) = LOWER($${idx++})`);
+      values.push(String(category).trim());
+    }
+    const res = await this.pool.query(
+      `SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY sort_order ASC, name ASC`,
+      values
+    );
+    return res.rows;
+  }
+
+  async getProductById(productId, tenantId = null) {
+    const values = [productId];
+    let sql = 'SELECT * FROM products WHERE id = $1';
+    if (tenantId) {
+      values.push(tenantId);
+      sql += ' AND tenant_id = $2';
+    }
+    const res = await this.pool.query(sql, values);
+    return res.rows[0] || null;
+  }
+
+  async upsertProduct({
+    id = null,
+    tenantId = 'default',
+    sku = null,
+    name,
+    description = null,
+    category = 'General',
+    price_minor,
+    currency = null,
+    stock_quantity = null,
+    is_active = true,
+    sort_order = 50
+  }) {
+    const tid = tenantId || 'default';
+    const cleanName = cleanText(name, 160);
+    if (!cleanName) throw new Error('Product name is required');
+    const parsedPrice = Number.parseInt(price_minor, 10);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      throw new Error('Product price must be a valid non-negative integer in minor units');
+    }
+    const cleanSku = normalizeSku(sku, cleanName);
+    const tenant = await this.getTenantById(tid);
+    const resolvedCurrency = normalizeCurrency(currency, tenant?.currency || 'GHS');
+    const parsedStock =
+      stock_quantity === null || stock_quantity === undefined || stock_quantity === ''
+        ? null
+        : Math.max(0, Number.parseInt(stock_quantity, 10) || 0);
+
+    if (id) {
+      const updated = await this.pool.query(
+        `UPDATE products
+         SET sku = $1, name = $2, description = $3, category = $4, price_minor = $5,
+             currency = $6, stock_quantity = $7, is_active = $8, sort_order = $9, updated_at = NOW()
+         WHERE id = $10 AND tenant_id = $11
+         RETURNING *`,
+        [
+          cleanSku,
+          cleanName,
+          cleanText(description, 1000) || null,
+          cleanText(category, 80) || 'General',
+          parsedPrice,
+          resolvedCurrency,
+          parsedStock,
+          Boolean(is_active),
+          Number(sort_order) || 50,
+          id,
+          tid
+        ]
+      );
+      if (updated.rows[0]) return updated.rows[0];
+    }
+
+    const res = await this.pool.query(
+      `INSERT INTO products (
+         tenant_id, sku, name, description, category, price_minor, currency,
+         stock_quantity, is_active, sort_order, updated_at
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW())
+       ON CONFLICT (tenant_id, sku) DO UPDATE SET
+         name = EXCLUDED.name,
+         description = EXCLUDED.description,
+         category = EXCLUDED.category,
+         price_minor = EXCLUDED.price_minor,
+         currency = EXCLUDED.currency,
+         stock_quantity = EXCLUDED.stock_quantity,
+         is_active = EXCLUDED.is_active,
+         sort_order = EXCLUDED.sort_order,
+         updated_at = NOW()
+       RETURNING *`,
+      [
+        tid,
+        cleanSku,
+        cleanName,
+        cleanText(description, 1000) || null,
+        cleanText(category, 80) || 'General',
+        parsedPrice,
+        resolvedCurrency,
+        parsedStock,
+        Boolean(is_active),
+        Number(sort_order) || 50
+      ]
+    );
+    return res.rows[0];
+  }
+
+  async deleteProduct(productId, tenantId = null) {
+    const values = [productId];
+    let sql = 'DELETE FROM products WHERE id = $1';
+    if (tenantId) {
+      values.push(tenantId);
+      sql += ' AND tenant_id = $2';
+    }
+    const res = await this.pool.query(sql, values);
+    return res.rowCount > 0;
+  }
+
+  async decrementProductStock(productId, quantity = 1) {
+    const qty = Math.max(1, Number.parseInt(quantity, 10) || 1);
+    const res = await this.pool.query(
+      `UPDATE products
+       SET stock_quantity = GREATEST(0, stock_quantity - $1), updated_at = NOW()
+       WHERE id = $2 AND stock_quantity IS NOT NULL
+       RETURNING *`,
+      [qty, productId]
+    );
+    return res.rows[0] || null;
+  }
+
+  // --- Orders & Order Items ---
+
+  async hydrateOrderRows(rows = []) {
+    if (!rows.length) return [];
+    const ids = rows.map((r) => r.id);
+    const itemsRes = await this.pool.query(
+      'SELECT * FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY created_at ASC',
+      [ids]
+    );
+    const itemsByOrder = new Map();
+    for (const it of itemsRes.rows) {
+      if (!itemsByOrder.has(it.order_id)) itemsByOrder.set(it.order_id, []);
+      itemsByOrder.get(it.order_id).push(it);
+    }
+    return rows.map((row) => ({
+      ...row,
+      items: itemsByOrder.get(row.id) || []
+    }));
+  }
+
+  async createOrder({
+    tenantId = 'default',
+    customerId,
+    conversationId = null,
+    currency = 'GHS',
+    fulfillment_type = 'delivery',
+    delivery_address = null,
+    delivery_fee_minor = 0,
+    customer_notes = null,
+    items = []
+  }) {
+    const tid = tenantId || 'default';
+    const fulfillment = fulfillment_type === 'pickup' ? 'pickup' : 'delivery';
+    const deliveryFee = fulfillment === 'pickup' ? 0 : Math.max(0, Number.parseInt(delivery_fee_minor, 10) || 0);
+    const normalizedItems = items.map((it) => {
+      const qty = Math.max(1, Number.parseInt(it.quantity, 10) || 1);
+      const unit = Math.max(0, Number.parseInt(it.unit_price_minor, 10) || 0);
+      return {
+        product_id: it.product_id || null,
+        sku: cleanText(it.sku, 64) || null,
+        product_name: cleanText(it.product_name, 160) || 'Item',
+        unit_price_minor: unit,
+        quantity: qty,
+        line_total_minor: unit * qty
+      };
+    });
+    const subtotal = normalizedItems.reduce((sum, it) => sum + it.line_total_minor, 0);
+    const total = subtotal + deliveryFee;
+
+    const res = await this.pool.query(
+      `INSERT INTO orders (
+         order_number, tenant_id, customer_id, conversation_id, currency,
+         subtotal_minor, delivery_fee_minor, total_minor,
+         fulfillment_type, delivery_address, customer_notes, updated_at
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
+       RETURNING *`,
+      [
+        generateOrderNumber(),
+        tid,
+        customerId,
+        conversationId,
+        normalizeCurrency(currency, 'GHS'),
+        subtotal,
+        deliveryFee,
+        total,
+        fulfillment,
+        cleanText(delivery_address, 500) || null,
+        cleanText(customer_notes, 1000) || null
+      ]
+    );
+    const order = res.rows[0];
+    for (const it of normalizedItems) {
+      await this.pool.query(
+        `INSERT INTO order_items (order_id, product_id, sku, product_name, unit_price_minor, quantity, line_total_minor)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [order.id, it.product_id, it.sku, it.product_name, it.unit_price_minor, it.quantity, it.line_total_minor]
+      );
+    }
+    return this.getOrderById(order.id, tid);
+  }
+
+  async replaceOrderItems(orderId, items = [], { delivery_fee_minor = undefined } = {}) {
+    const existing = await this.getOrderById(orderId);
+    if (!existing) return null;
+    await this.pool.query('DELETE FROM order_items WHERE order_id = $1', [orderId]);
+    let subtotal = 0;
+    for (const it of items) {
+      const qty = Math.max(1, Number.parseInt(it.quantity, 10) || 1);
+      const unit = Math.max(0, Number.parseInt(it.unit_price_minor, 10) || 0);
+      const lineTotal = unit * qty;
+      subtotal += lineTotal;
+      await this.pool.query(
+        `INSERT INTO order_items (order_id, product_id, sku, product_name, unit_price_minor, quantity, line_total_minor)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [orderId, it.product_id || null, cleanText(it.sku, 64) || null, cleanText(it.product_name, 160) || 'Item', unit, qty, lineTotal]
+      );
+    }
+    const fee =
+      existing.fulfillment_type === 'pickup'
+        ? 0
+        : delivery_fee_minor !== undefined
+          ? Math.max(0, Number.parseInt(delivery_fee_minor, 10) || 0)
+          : existing.delivery_fee_minor;
+    await this.pool.query(
+      `UPDATE orders
+       SET subtotal_minor = $1, delivery_fee_minor = $2, total_minor = $3, updated_at = NOW()
+       WHERE id = $4`,
+      [subtotal, fee, subtotal + fee, orderId]
+    );
+    return this.getOrderById(orderId);
+  }
+
+  async getOrderById(orderId, tenantId = null) {
+    const values = [orderId];
+    let where = 'WHERE o.id = $1';
+    if (tenantId) {
+      values.push(tenantId);
+      where += ' AND o.tenant_id = $2';
+    }
+    const res = await this.pool.query(
+      `SELECT o.*, cu.name AS customer_name, cu.phone AS customer_phone,
+              cu.wa_id AS customer_wa_id, cu.email AS customer_email
+       FROM orders o
+       JOIN customers cu ON cu.id = o.customer_id
+       ${where}`,
+      values
+    );
+    const hydrated = await this.hydrateOrderRows(res.rows);
+    return hydrated[0] || null;
+  }
+
+  async getOrderByNumber(orderNumber, tenantId = null) {
+    const values = [String(orderNumber || '').trim().toUpperCase()];
+    let where = 'WHERE UPPER(o.order_number) = $1';
+    if (tenantId) {
+      values.push(tenantId);
+      where += ' AND o.tenant_id = $2';
+    }
+    const res = await this.pool.query(
+      `SELECT o.*, cu.name AS customer_name, cu.phone AS customer_phone,
+              cu.wa_id AS customer_wa_id, cu.email AS customer_email
+       FROM orders o
+       JOIN customers cu ON cu.id = o.customer_id
+       ${where}`,
+      values
+    );
+    const hydrated = await this.hydrateOrderRows(res.rows);
+    return hydrated[0] || null;
+  }
+
+  async getOrderByPaymentReference(reference) {
+    const ref = String(reference || '').trim();
+    if (!ref) return null;
+    const res = await this.pool.query(
+      `SELECT o.*, cu.name AS customer_name, cu.phone AS customer_phone,
+              cu.wa_id AS customer_wa_id, cu.email AS customer_email
+       FROM orders o
+       JOIN customers cu ON cu.id = o.customer_id
+       WHERE o.payment_reference = $1`,
+      [ref]
+    );
+    const hydrated = await this.hydrateOrderRows(res.rows);
+    return hydrated[0] || null;
+  }
+
+  async getActiveOrderForConversation(conversationId, tenantId = 'default') {
+    const res = await this.pool.query(
+      `SELECT o.*, cu.name AS customer_name, cu.phone AS customer_phone,
+              cu.wa_id AS customer_wa_id, cu.email AS customer_email
+       FROM orders o
+       JOIN customers cu ON cu.id = o.customer_id
+       WHERE o.conversation_id = $1 AND o.tenant_id = $2 AND o.status IN ('draft', 'awaiting_payment')
+       ORDER BY o.updated_at DESC
+       LIMIT 1`,
+      [conversationId, tenantId || 'default']
+    );
+    const hydrated = await this.hydrateOrderRows(res.rows);
+    return hydrated[0] || null;
+  }
+
+  async getLatestOrderForCustomer(customerId, tenantId = 'default') {
+    const res = await this.pool.query(
+      `SELECT o.*, cu.name AS customer_name, cu.phone AS customer_phone,
+              cu.wa_id AS customer_wa_id, cu.email AS customer_email
+       FROM orders o
+       JOIN customers cu ON cu.id = o.customer_id
+       WHERE o.customer_id = $1 AND o.tenant_id = $2
+       ORDER BY o.created_at DESC
+       LIMIT 1`,
+      [customerId, tenantId || 'default']
+    );
+    const hydrated = await this.hydrateOrderRows(res.rows);
+    return hydrated[0] || null;
+  }
+
+  async listOrders({ tenantId = 'default', status = null, paymentStatus = null, limit = 100 } = {}) {
+    const where = ['o.tenant_id = $1'];
+    const values = [tenantId || 'default'];
+    let idx = 2;
+    if (status) {
+      where.push(`o.status = $${idx++}`);
+      values.push(status);
+    }
+    if (paymentStatus) {
+      where.push(`o.payment_status = $${idx++}`);
+      values.push(paymentStatus);
+    }
+    values.push(Math.min(Math.max(Number(limit) || 100, 1), 500));
+    const res = await this.pool.query(
+      `SELECT o.*, cu.name AS customer_name, cu.phone AS customer_phone,
+              cu.wa_id AS customer_wa_id, cu.email AS customer_email
+       FROM orders o
+       JOIN customers cu ON cu.id = o.customer_id
+       WHERE ${where.join(' AND ')}
+       ORDER BY o.created_at DESC
+       LIMIT $${idx}`,
+      values
+    );
+    return this.hydrateOrderRows(res.rows);
+  }
+
+  async updateOrder(orderId, patch = {}, tenantId = null) {
+    const current = await this.getOrderById(orderId, tenantId);
+    if (!current) return null;
+
+    const fields = [];
+    const values = [];
+    let idx = 1;
+
+    const nextFulfillment =
+      patch.fulfillment_type !== undefined
+        ? patch.fulfillment_type === 'pickup'
+          ? 'pickup'
+          : 'delivery'
+        : current.fulfillment_type;
+    const nextFee =
+      nextFulfillment === 'pickup'
+        ? 0
+        : patch.delivery_fee_minor !== undefined
+          ? Math.max(0, Number.parseInt(patch.delivery_fee_minor, 10) || 0)
+          : current.delivery_fee_minor;
+    const nextTotal = current.subtotal_minor + nextFee;
+
+    const allowed = {
+      status: (v) => v,
+      payment_status: (v) => v,
+      payment_provider: (v) => v,
+      payment_method: (v) => v,
+      payment_reference: (v) => v,
+      payment_url: (v) => v,
+      momo_phone: (v) => normalizePhone(v) || null,
+      momo_provider: (v) => cleanText(v, 20) || null,
+      delivery_address: (v) => cleanText(v, 500) || null,
+      customer_notes: (v) => cleanText(v, 1000) || null,
+      paid_at: (v) => v
+    };
+
+    for (const [col, fn] of Object.entries(allowed)) {
+      if (patch[col] !== undefined) {
+        fields.push(`${col} = $${idx++}`);
+        values.push(fn(patch[col]));
+      }
+    }
+
+    if (patch.fulfillment_type !== undefined || patch.delivery_fee_minor !== undefined) {
+      fields.push(`fulfillment_type = $${idx++}`);
+      values.push(nextFulfillment);
+      fields.push(`delivery_fee_minor = $${idx++}`);
+      values.push(nextFee);
+      fields.push(`total_minor = $${idx++}`);
+      values.push(nextTotal);
+    }
+
+    if (fields.length === 0) return current;
+
+    fields.push('updated_at = NOW()');
+    values.push(orderId);
+    let where = `WHERE id = $${idx++}`;
+    if (tenantId) {
+      values.push(tenantId);
+      where += ` AND tenant_id = $${idx}`;
+    }
+
+    await this.pool.query(`UPDATE orders SET ${fields.join(', ')} ${where}`, values);
+    return this.getOrderById(orderId, tenantId);
+  }
+
+  // --- Payment Events (Webhook Idempotency) ---
+
+  async recordPaymentEvent({
+    tenantId = 'default',
+    orderId = null,
+    provider,
+    providerEventId,
+    eventType,
+    reference = null,
+    amountMinor = null,
+    currency = null,
+    status = null,
+    rawPayload = null
+  }) {
+    const key = String(providerEventId || '').trim();
+    if (!key) return { inserted: true, event: null };
+    const res = await this.pool.query(
+      `INSERT INTO payment_events (
+         tenant_id, order_id, provider, provider_event_id, event_type,
+         reference, amount_minor, currency, status, raw_payload
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)
+       ON CONFLICT (provider_event_id) DO NOTHING
+       RETURNING *`,
+      [
+        tenantId || 'default',
+        orderId,
+        cleanText(provider, 40),
+        key,
+        cleanText(eventType, 80),
+        cleanText(reference, 120) || null,
+        amountMinor !== null && amountMinor !== undefined ? Number.parseInt(amountMinor, 10) : null,
+        currency ? normalizeCurrency(currency) : null,
+        cleanText(status, 40) || null,
+        rawPayload ? JSON.stringify(rawPayload) : null
+      ]
+    );
+    return { inserted: res.rowCount > 0, event: res.rows[0] || null };
+  }
+
   // --- Assistant Settings ---
 
   async getSetting(key, fallback = null) {
@@ -808,7 +1364,7 @@ class PostgresStore {
 
   async getDashboardStats(tenantId = 'default') {
     if (tenantId) {
-      const [customers, conversations, needsHuman, leads, messages] = await Promise.all([
+      const [customers, conversations, needsHuman, leads, messages, orders] = await Promise.all([
         this.pool.query('SELECT COUNT(*)::int AS count FROM customers WHERE tenant_id = $1', [tenantId]),
         this.pool.query('SELECT COUNT(*)::int AS count FROM conversations WHERE tenant_id = $1', [tenantId]),
         this.pool.query(
@@ -819,6 +1375,13 @@ class PostgresStore {
         this.pool.query(
           `SELECT COUNT(*)::int AS count FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.tenant_id = $1`,
           [tenantId]
+        ),
+        this.pool.query(
+          `SELECT COUNT(*)::int AS total_orders,
+                  COUNT(*) FILTER (WHERE payment_status = 'paid')::int AS paid_orders,
+                  COALESCE(SUM(total_minor) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS paid_revenue_minor
+           FROM orders WHERE tenant_id = $1`,
+          [tenantId]
         )
       ]);
       return {
@@ -826,25 +1389,37 @@ class PostgresStore {
         totalConversations: conversations.rows[0].count,
         needsHumanAttention: needsHuman.rows[0].count,
         totalLeads: leads.rows[0].count,
-        totalMessages: messages.rows[0].count
+        totalMessages: messages.rows[0].count,
+        totalOrders: orders.rows[0]?.total_orders || 0,
+        paidOrders: orders.rows[0]?.paid_orders || 0,
+        paidRevenueMinor: Number(orders.rows[0]?.paid_revenue_minor || 0)
       };
     }
 
-    const [customers, conversations, needsHuman, leads, messages] = await Promise.all([
+    const [customers, conversations, needsHuman, leads, messages, orders] = await Promise.all([
       this.pool.query('SELECT COUNT(*)::int AS count FROM customers'),
       this.pool.query('SELECT COUNT(*)::int AS count FROM conversations'),
       this.pool.query(
         `SELECT COUNT(*)::int AS count FROM conversations WHERE handover_requested = TRUE OR status = 'needs_human'`
       ),
       this.pool.query('SELECT COUNT(*)::int AS count FROM leads'),
-      this.pool.query('SELECT COUNT(*)::int AS count FROM messages')
+      this.pool.query('SELECT COUNT(*)::int AS count FROM messages'),
+      this.pool.query(
+        `SELECT COUNT(*)::int AS total_orders,
+                COUNT(*) FILTER (WHERE payment_status = 'paid')::int AS paid_orders,
+                COALESCE(SUM(total_minor) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS paid_revenue_minor
+         FROM orders`
+      )
     ]);
     return {
       totalCustomers: customers.rows[0].count,
       totalConversations: conversations.rows[0].count,
       needsHumanAttention: needsHuman.rows[0].count,
       totalLeads: leads.rows[0].count,
-      totalMessages: messages.rows[0].count
+      totalMessages: messages.rows[0].count,
+      totalOrders: orders.rows[0]?.total_orders || 0,
+      paidOrders: orders.rows[0]?.paid_orders || 0,
+      paidRevenueMinor: Number(orders.rows[0]?.paid_revenue_minor || 0)
     };
   }
 }

@@ -39,6 +39,14 @@ class MockWhatsAppClient {
     return { waMessageId };
   }
 
+  async sendInteractiveCtaUrl(to, options) {
+    if (this.failSend) throw new Error('Simulated WhatsApp API outage');
+    this.counter += 1;
+    const waMessageId = `wamid.cta.${this.counter}`;
+    this.sentMessages.push({ kind: 'cta_url', to, ...options, waMessageId });
+    return { waMessageId };
+  }
+
   async markRead(waMessageId) {
     this.readReceipts.push(waMessageId);
   }
@@ -97,9 +105,12 @@ async function startTestServer(options = {}) {
   const { app, services } = createApp({
     db,
     whatsappClient,
+    whatsappManager: options.whatsappManager,
     aiService: options.aiService,
     notificationService: options.notificationService,
-    mediaService: options.mediaService
+    mediaService: options.mediaService,
+    paymentService: options.paymentService,
+    orderService: options.orderService
   });
 
   const server = await new Promise((resolve) => {
