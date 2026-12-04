@@ -365,7 +365,12 @@ function createAdminRouter({
       const updated = await db.updateTenant(tenantId, allowedPatch);
       if (!updated) return res.status(404).json({ error: 'Bot profile not found' });
 
-      if (whatsappManager && typeof whatsappManager.refreshTenantClient === 'function') {
+      const connectionChanged =
+        body.whatsapp_provider !== undefined ||
+        body.meta_phone_number_id !== undefined ||
+        (body.meta_access_token && String(body.meta_access_token).trim());
+
+      if (connectionChanged && whatsappManager && typeof whatsappManager.refreshTenantClient === 'function') {
         await whatsappManager.refreshTenantClient(updated);
       }
 

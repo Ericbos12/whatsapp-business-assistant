@@ -1,8 +1,52 @@
 (() => {
+  const PAGE_META = {
+    conversations: {
+      title: 'Conversations',
+      subtitle: 'Monitor live WhatsApp chats, reply manually, and pause or resume AI per chat.'
+    },
+    welcome: {
+      title: 'Welcome Message & AI Setup',
+      subtitle: 'Customize your bot’s first-time greeting, preview it on WhatsApp, and tune AI instructions.'
+    },
+    orders: {
+      title: 'Orders & Payments',
+      subtitle: 'Track paid & pending orders and update delivery statuses with automatic WhatsApp alerts.'
+    },
+    catalog: {
+      title: 'Product Catalog',
+      subtitle: 'Add products, prices, and stock quantities so customers can browse and order in WhatsApp.'
+    },
+    leads: {
+      title: 'Leads & Enquiries',
+      subtitle: 'Review captured project requirements, update lead statuses, and export to CSV.'
+    },
+    knowledge: {
+      title: 'Knowledge Base',
+      subtitle: 'Manage approved services, pricing policies, and FAQs the AI uses to answer customers.'
+    },
+    whatsapp: {
+      title: 'WhatsApp & Paystack Connections',
+      subtitle: 'Link WhatsApp (Baileys or Official Meta Cloud API) and configure Paystack payments.'
+    },
+    clients: {
+      title: 'Client Bots',
+      subtitle: 'Create, manage, and isolate multiple client WhatsApp bots from one dashboard.'
+    }
+  };
+
+  const DEFAULT_PRIMARY_WELCOME = `Hello! 👋 Welcome!
+
+Thank you for reaching out.
+
+I'm Eric's AI-powered virtual assistant. Are you messaging for *business purposes* (such as WhatsApp chatbots, websites, custom software, AI, or IT solutions), or is it for *something else*?
+
+If it's for something else, just let me know and Eric will reach out to you shortly.`;
+
   const state = {
     adminKey: localStorage.getItem('wa_admin_key') || '',
     role: 'master',
     activeTenantId: localStorage.getItem('wa_active_tenant') || 'default',
+    activeTenant: null,
     tenants: [],
     globalPaused: false,
     activeConversationId: null,
@@ -14,6 +58,8 @@
   const els = {
     portalTitle: document.getElementById('portalTitle'),
     portalSubtitle: document.getElementById('portalSubtitle'),
+    pageHeading: document.getElementById('pageHeading'),
+    pageSubheading: document.getElementById('pageSubheading'),
     tenantSwitcherBox: document.getElementById('tenantSwitcherBox'),
     tenantSelect: document.getElementById('tenantSelect'),
     roleBadge: document.getElementById('roleBadge'),
@@ -22,12 +68,57 @@
     globalPauseBtn: document.getElementById('globalPauseBtn'),
     refreshBtn: document.getElementById('refreshBtn'),
     statusBanner: document.getElementById('statusBanner'),
+    sidebarWaBadge: document.getElementById('sidebarWaBadge'),
+    sidebarAiBadge: document.getElementById('sidebarAiBadge'),
+    navNeedsHumanPill: document.getElementById('navNeedsHumanPill'),
+    navOrdersPill: document.getElementById('navOrdersPill'),
+    navGroupAgency: document.getElementById('navGroupAgency'),
+    navClientCountPill: document.getElementById('navClientCountPill'),
+    tabBtnClients: document.getElementById('tabBtnClients'),
+
+    // KPI Stats
     statCustomers: document.getElementById('statCustomers'),
     statConversations: document.getElementById('statConversations'),
     statNeedsHuman: document.getElementById('statNeedsHuman'),
-    statLeads: document.getElementById('statLeads'),
     statOrders: document.getElementById('statOrders'),
-    statMessages: document.getElementById('statMessages'),
+    statRevenue: document.getElementById('statRevenue'),
+    statLeads: document.getElementById('statLeads'),
+
+    // Conversations
+    filterNeedsHuman: document.getElementById('filterNeedsHuman'),
+    conversationList: document.getElementById('conversationList'),
+    activeConvTitle: document.getElementById('activeConvTitle'),
+    activeConvMeta: document.getElementById('activeConvMeta'),
+    activeConvSummary: document.getElementById('activeConvSummary'),
+    convControls: document.getElementById('convControls'),
+    togglePauseBtn: document.getElementById('togglePauseBtn'),
+    deleteCustomerBtn: document.getElementById('deleteCustomerBtn'),
+    messageThread: document.getElementById('messageThread'),
+    manualReplyForm: document.getElementById('manualReplyForm'),
+    manualReplyInput: document.getElementById('manualReplyInput'),
+
+    // Welcome & AI Setup
+    profileTenantIdBadge: document.getElementById('profileTenantIdBadge'),
+    welcomeBehaviorForm: document.getElementById('welcomeBehaviorForm'),
+    profWelcome: document.getElementById('profWelcome'),
+    loadDefaultWelcomeBtn: document.getElementById('loadDefaultWelcomeBtn'),
+    clearWelcomeBtn: document.getElementById('clearWelcomeBtn'),
+    profScreening: document.getElementById('profScreening'),
+    profName: document.getElementById('profName'),
+    profOwner: document.getElementById('profOwner'),
+    profRole: document.getElementById('profRole'),
+    profInstructions: document.getElementById('profInstructions'),
+    profHandoverPhone: document.getElementById('profHandoverPhone'),
+    profOrderAlertPhone: document.getElementById('profOrderAlertPhone'),
+    profEmail: document.getElementById('profEmail'),
+    profWebhook: document.getElementById('profWebhook'),
+    welcomeModeBadge: document.getElementById('welcomeModeBadge'),
+    waPreviewAvatar: document.getElementById('waPreviewAvatar'),
+    waPreviewName: document.getElementById('waPreviewName'),
+    waPreviewWelcomeText: document.getElementById('waPreviewWelcomeText'),
+    waPreviewButtons: document.getElementById('waPreviewButtons'),
+
+    // Orders & Catalog
     ordersRevenueSummary: document.getElementById('ordersRevenueSummary'),
     orderStatusFilter: document.getElementById('orderStatusFilter'),
     ordersTableBody: document.getElementById('ordersTableBody'),
@@ -43,7 +134,47 @@
     prodActive: document.getElementById('prodActive'),
     prodDesc: document.getElementById('prodDesc'),
     prodResetBtn: document.getElementById('prodResetBtn'),
-    tabBtnClients: document.getElementById('tabBtnClients'),
+
+    // Leads & KB
+    leadsTableBody: document.getElementById('leadsTableBody'),
+    exportCsvBtn: document.getElementById('exportCsvBtn'),
+    knowledgeList: document.getElementById('knowledgeList'),
+    kbForm: document.getElementById('kbForm'),
+    kbSlug: document.getElementById('kbSlug'),
+    kbCategory: document.getElementById('kbCategory'),
+    kbTitle: document.getElementById('kbTitle'),
+    kbContent: document.getElementById('kbContent'),
+    kbActive: document.getElementById('kbActive'),
+    kbResetBtn: document.getElementById('kbResetBtn'),
+
+    // WhatsApp & Paystack Connections
+    waCardTitle: document.getElementById('waCardTitle'),
+    waStatusBadge: document.getElementById('waStatusBadge'),
+    waStorageInfo: document.getElementById('waStorageInfo'),
+    waPairingDisplay: document.getElementById('waPairingDisplay'),
+    waPairForm: document.getElementById('waPairForm'),
+    waPhoneInput: document.getElementById('waPhoneInput'),
+    waResetBtn: document.getElementById('waResetBtn'),
+    connectionsPaymentsForm: document.getElementById('connectionsPaymentsForm'),
+    metaWebhookUrl: document.getElementById('metaWebhookUrl'),
+    copyMetaWebhookBtn: document.getElementById('copyMetaWebhookBtn'),
+    paystackWebhookUrl: document.getElementById('paystackWebhookUrl'),
+    copyPaystackWebhookBtn: document.getElementById('copyPaystackWebhookBtn'),
+    profWhatsappProvider: document.getElementById('profWhatsappProvider'),
+    profMetaPhoneId: document.getElementById('profMetaPhoneId'),
+    profMetaWabaId: document.getElementById('profMetaWabaId'),
+    profMetaAccessToken: document.getElementById('profMetaAccessToken'),
+    profMetaTokenStatus: document.getElementById('profMetaTokenStatus'),
+    profCommerceEnabled: document.getElementById('profCommerceEnabled'),
+    profCurrency: document.getElementById('profCurrency'),
+    profDeliveryFee: document.getElementById('profDeliveryFee'),
+    profPaystackSecret: document.getElementById('profPaystackSecret'),
+    profPaystackSecretStatus: document.getElementById('profPaystackSecretStatus'),
+    profPaystackPublic: document.getElementById('profPaystackPublic'),
+    profPayLinkEnabled: document.getElementById('profPayLinkEnabled'),
+    profMomoDirectEnabled: document.getElementById('profMomoDirectEnabled'),
+
+    // Client Bots (Master)
     clientCountBadge: document.getElementById('clientCountBadge'),
     newClientKeyBox: document.getElementById('newClientKeyBox'),
     tenantsList: document.getElementById('tenantsList'),
@@ -62,71 +193,18 @@
     createTenantSubmitBtn: document.getElementById('createTenantSubmitBtn'),
     createTenantResetBtn: document.getElementById('createTenantResetBtn'),
     advancedClientOptions: document.getElementById('advancedClientOptions'),
-    generatedKbPreview: document.getElementById('generatedKbPreview'),
-    filterNeedsHuman: document.getElementById('filterNeedsHuman'),
-    conversationList: document.getElementById('conversationList'),
-    activeConvTitle: document.getElementById('activeConvTitle'),
-    activeConvMeta: document.getElementById('activeConvMeta'),
-    activeConvSummary: document.getElementById('activeConvSummary'),
-    convControls: document.getElementById('convControls'),
-    togglePauseBtn: document.getElementById('togglePauseBtn'),
-    deleteCustomerBtn: document.getElementById('deleteCustomerBtn'),
-    messageThread: document.getElementById('messageThread'),
-    manualReplyForm: document.getElementById('manualReplyForm'),
-    manualReplyInput: document.getElementById('manualReplyInput'),
-    leadsTableBody: document.getElementById('leadsTableBody'),
-    exportCsvBtn: document.getElementById('exportCsvBtn'),
-    knowledgeList: document.getElementById('knowledgeList'),
-    kbForm: document.getElementById('kbForm'),
-    kbSlug: document.getElementById('kbSlug'),
-    kbCategory: document.getElementById('kbCategory'),
-    kbTitle: document.getElementById('kbTitle'),
-    kbContent: document.getElementById('kbContent'),
-    kbActive: document.getElementById('kbActive'),
-    kbResetBtn: document.getElementById('kbResetBtn'),
-    waCardTitle: document.getElementById('waCardTitle'),
-    waStatusBadge: document.getElementById('waStatusBadge'),
-    waStorageInfo: document.getElementById('waStorageInfo'),
-    waPairingDisplay: document.getElementById('waPairingDisplay'),
-    waPairForm: document.getElementById('waPairForm'),
-    waPhoneInput: document.getElementById('waPhoneInput'),
-    waResetBtn: document.getElementById('waResetBtn'),
-    profileTenantIdBadge: document.getElementById('profileTenantIdBadge'),
-    botProfileForm: document.getElementById('botProfileForm'),
-    profName: document.getElementById('profName'),
-    profOwner: document.getElementById('profOwner'),
-    profRole: document.getElementById('profRole'),
-    profHandoverPhone: document.getElementById('profHandoverPhone'),
-    profEmail: document.getElementById('profEmail'),
-    profWebhook: document.getElementById('profWebhook'),
-    profWelcome: document.getElementById('profWelcome'),
-    profInstructions: document.getElementById('profInstructions'),
-    profScreening: document.getElementById('profScreening'),
-    metaWebhookHelp: document.getElementById('metaWebhookHelp'),
-    paystackWebhookHelp: document.getElementById('paystackWebhookHelp'),
-    profWhatsappProvider: document.getElementById('profWhatsappProvider'),
-    profMetaPhoneId: document.getElementById('profMetaPhoneId'),
-    profMetaWabaId: document.getElementById('profMetaWabaId'),
-    profMetaAccessToken: document.getElementById('profMetaAccessToken'),
-    profMetaTokenStatus: document.getElementById('profMetaTokenStatus'),
-    profCommerceEnabled: document.getElementById('profCommerceEnabled'),
-    profCurrency: document.getElementById('profCurrency'),
-    profDeliveryFee: document.getElementById('profDeliveryFee'),
-    profPaystackSecret: document.getElementById('profPaystackSecret'),
-    profPaystackSecretStatus: document.getElementById('profPaystackSecretStatus'),
-    profPaystackPublic: document.getElementById('profPaystackPublic'),
-    profOrderAlertPhone: document.getElementById('profOrderAlertPhone'),
-    profPayLinkEnabled: document.getElementById('profPayLinkEnabled'),
-    profMomoDirectEnabled: document.getElementById('profMomoDirectEnabled')
+    generatedKbPreview: document.getElementById('generatedKbPreview')
   };
 
   els.adminKeyInput.value = state.adminKey;
 
+  let bannerTimer = null;
   function showBanner(msg, isError = false) {
     els.statusBanner.textContent = msg;
     els.statusBanner.classList.remove('hidden', 'error');
     if (isError) els.statusBanner.classList.add('error');
-    setTimeout(() => els.statusBanner.classList.add('hidden'), 6000);
+    if (bannerTimer) clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => els.statusBanner.classList.add('hidden'), 6000);
   }
 
   function escapeHtml(str) {
@@ -137,13 +215,60 @@
       .replace(/"/g, '&quot;');
   }
 
+  function formatWhatsappMarkdown(text) {
+    return escapeHtml(text).replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>');
+  }
+
+  function formatMoney(minor, currency = 'GHS') {
+    return `${String(currency || 'GHS').toUpperCase()} ${(Number(minor || 0) / 100).toFixed(2)}`;
+  }
+
+  function computeAutomaticWelcome() {
+    const id = state.activeTenant?.id || state.activeTenantId || 'default';
+    if (id === 'default') return DEFAULT_PRIMARY_WELCOME;
+    const name = els.profName.value.trim() || state.activeTenant?.name || 'Our Business';
+    const owner = els.profOwner.value.trim() || state.activeTenant?.owner_name || 'our team';
+    if (els.profScreening.checked) {
+      return `Hello! 👋 Welcome to *${name}*!\n\nI'm ${name}'s AI-powered virtual assistant. Are you messaging for *business purposes*, or is it for *something else*?\n\nIf it's for something else, just let me know and ${owner} will reach out to you shortly.`;
+    }
+    return `Hello! 👋 Welcome to *${name}*! I'm the AI virtual assistant here to help you with any questions, bookings, or enquiries. How can I assist you today?`;
+  }
+
+  function renderWelcomePreview() {
+    const custom = els.profWelcome.value.trim();
+    const effective = custom || computeAutomaticWelcome();
+    const businessName = els.profName.value.trim() || state.activeTenant?.name || 'Your Business Bot';
+
+    els.waPreviewName.textContent = businessName;
+    els.waPreviewAvatar.textContent = (businessName[0] || 'B').toUpperCase();
+    els.waPreviewWelcomeText.innerHTML = formatWhatsappMarkdown(effective);
+
+    els.welcomeModeBadge.textContent = custom ? 'Custom Greeting' : 'Automatic Default';
+    els.welcomeModeBadge.className = custom ? 'badge connected' : 'badge';
+
+    const buttons = [];
+    if (els.profScreening.checked) {
+      buttons.push('For Business', 'Something Else');
+    } else if (els.profCommerceEnabled.checked) {
+      buttons.push('Browse Menu', 'Track My Order');
+    }
+    els.waPreviewButtons.innerHTML = buttons
+      .map((label) => `<span class="wa-mock-btn">${escapeHtml(label)}</span>`)
+      .join('');
+  }
+
   function switchTab(tabName) {
-    document.querySelectorAll('.tab').forEach((t) => {
-      t.classList.toggle('active', t.dataset.tab === tabName);
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
     document.querySelectorAll('.panel').forEach((p) => p.classList.add('hidden'));
     const target = document.getElementById(`tab-${tabName}`);
     if (target) target.classList.remove('hidden');
+
+    const meta = PAGE_META[tabName] || PAGE_META.conversations;
+    els.pageHeading.textContent = meta.title;
+    els.pageSubheading.textContent = meta.subtitle;
+    localStorage.setItem('wa_active_tab', tabName);
   }
 
   async function api(path, options = {}) {
@@ -174,17 +299,15 @@
     els.messageThread.innerHTML = '';
   }
 
-  function formatMoney(minor, currency = 'GHS') {
-    return `${String(currency || 'GHS').toUpperCase()} ${(Number(minor || 0) / 100).toFixed(2)}`;
-  }
-
   function populateProfileForm(tenant) {
     if (!tenant) return;
+    state.activeTenant = tenant;
     els.profileTenantIdBadge.textContent = tenant.id;
     els.profName.value = tenant.name || '';
     els.profOwner.value = tenant.owner_name || '';
     els.profRole.value = tenant.bot_role || '';
     els.profHandoverPhone.value = tenant.handover_phone || '';
+    els.profOrderAlertPhone.value = tenant.order_alert_phone || '';
     els.profEmail.value = tenant.notification_email || '';
     els.profWebhook.value = tenant.notification_webhook_url || '';
     els.profWelcome.value = tenant.welcome_message || '';
@@ -201,15 +324,16 @@
     els.profCurrency.value = tenant.currency || 'GHS';
     els.profDeliveryFee.value = ((Number(tenant.delivery_fee_minor || 0)) / 100).toFixed(2);
     els.profPaystackSecret.value = '';
-    els.profPaystackSecretStatus.textContent = tenant.has_paystack_secret_key ? '(saved)' : '(using global / not set)';
+    els.profPaystackSecretStatus.textContent = tenant.has_paystack_secret_key ? '(saved)' : '(not set)';
     els.profPaystackPublic.value = tenant.paystack_public_key || '';
-    els.profOrderAlertPhone.value = tenant.order_alert_phone || '';
     els.profPayLinkEnabled.checked = tenant.payment_link_enabled !== false;
     els.profMomoDirectEnabled.checked = tenant.momo_direct_enabled !== false;
 
     const origin = window.location.origin;
-    els.metaWebhookHelp.textContent = `Meta Webhook Callback URL: ${origin}/webhook`;
-    els.paystackWebhookHelp.textContent = `Paystack Webhook URL: ${origin}/webhooks/paystack/${tenant.id}`;
+    els.metaWebhookUrl.textContent = `${origin}/webhook`;
+    els.paystackWebhookUrl.textContent = `${origin}/webhooks/paystack/${tenant.id}`;
+
+    renderWelcomePreview();
   }
 
   async function loadSession() {
@@ -220,12 +344,10 @@
     if (state.role === 'tenant') {
       state.activeTenantId = me.tenantId;
       els.tenantSwitcherBox.classList.add('hidden');
-      els.tabBtnClients.classList.add('hidden');
-      els.roleBadge.textContent = `Client Bot: ${me.activeTenant?.name || me.tenantId}`;
-      els.roleBadge.className = 'badge';
-      els.portalTitle.textContent = me.activeTenant?.name || 'WhatsApp Business Assistant';
+      els.navGroupAgency.classList.add('hidden');
+      els.portalTitle.textContent = me.activeTenant?.name || 'WhatsApp Assistant';
       els.portalSubtitle.textContent = 'Client Bot Dashboard';
-      if (document.getElementById('tab-clients') && !document.getElementById('tab-clients').classList.contains('hidden')) {
+      if (!document.getElementById('tab-clients').classList.contains('hidden')) {
         switchTab('conversations');
       }
     } else {
@@ -236,20 +358,21 @@
       localStorage.setItem('wa_active_tenant', state.activeTenantId);
 
       els.tenantSwitcherBox.classList.remove('hidden');
-      els.tabBtnClients.classList.remove('hidden');
-      els.roleBadge.textContent = 'Master Admin';
+      els.navGroupAgency.classList.remove('hidden');
+      els.roleBadge.textContent = 'Master';
       els.roleBadge.className = 'badge master';
+      els.navClientCountPill.textContent = String(state.tenants.length);
 
       els.tenantSelect.innerHTML = state.tenants
         .map((t) => {
           const statusDot = t.whatsapp?.connected ? '🟢' : '⚪';
-          return `<option value="${escapeHtml(t.id)}" ${t.id === state.activeTenantId ? 'selected' : ''}>${statusDot} ${escapeHtml(t.name)} (${escapeHtml(t.id)})</option>`;
+          return `<option value="${escapeHtml(t.id)}" ${t.id === state.activeTenantId ? 'selected' : ''}>${statusDot} ${escapeHtml(t.name)}</option>`;
         })
         .join('');
 
       const active = state.tenants.find((t) => t.id === state.activeTenantId) || state.tenants[0];
-      els.portalTitle.textContent = active ? `${active.name}` : 'WhatsApp Business Assistant';
-      els.portalSubtitle.textContent = `Multi-Client Operations • Managing bot "${state.activeTenantId}"`;
+      els.portalTitle.textContent = active ? active.name : 'WhatsApp Assistant';
+      els.portalSubtitle.textContent = `Bot ID: ${state.activeTenantId}`;
     }
   }
 
@@ -258,6 +381,7 @@
     const data = await api('/tenants');
     const tenants = data.tenants || [];
     els.clientCountBadge.textContent = `${tenants.length} bot${tenants.length === 1 ? '' : 's'}`;
+    els.navClientCountPill.textContent = String(tenants.length);
     els.tenantsList.innerHTML = '';
 
     for (const t of tenants) {
@@ -266,24 +390,23 @@
       div.className = `list-item ${t.id === state.activeTenantId ? 'selected' : ''}`;
       const connectedBadge = wa.connected
         ? `<span class="badge connected">Connected${wa.connectedPhone ? ' +' + escapeHtml(wa.connectedPhone) : ''}</span>`
-        : `<span class="badge human">${escapeHtml(wa.state || 'Disconnected')}</span>`;
-      const screeningBadge = t.purpose_screening_enabled
-        ? '<span class="badge">Screening ON</span>'
-        : '<span class="badge">Direct Business</span>';
+        : `<span class="badge disconnected">${escapeHtml(wa.state || 'Disconnected')}</span>`;
+      const commerceBadge = t.commerce_enabled ? '<span class="badge connected">Orders ON</span>' : '';
       const pausedBadge = t.automation_paused ? '<span class="badge paused">Paused</span>' : '';
 
       div.innerHTML = `
         <div class="list-item-head">
           <span>${escapeHtml(t.name)} <span class="muted">(${escapeHtml(t.id)})</span></span>
-          <span>${connectedBadge} ${screeningBadge} ${pausedBadge}</span>
+          <span>${connectedBadge} ${commerceBadge} ${pausedBadge}</span>
         </div>
-        <p class="muted">Owner: ${escapeHtml(t.owner_name || 'N/A')} • Customers: ${t.stats?.totalCustomers ?? 0} • Leads: ${t.stats?.totalLeads ?? 0}</p>
+        <p class="muted">Owner: ${escapeHtml(t.owner_name || 'N/A')} • Customers: ${t.stats?.totalCustomers ?? 0} • Paid Orders: ${t.stats?.paidOrders ?? 0}</p>
         <p class="muted key-line">Client Key: <code>${escapeHtml(t.admin_api_key || '')}</code></p>
-        <div class="inline-actions" style="margin-top:0.5rem; flex-wrap:wrap;">
+        <div class="inline-actions" style="margin-top:0.55rem;">
           <button type="button" class="btn btn-sm btn-primary" data-action="select">Manage</button>
-          <button type="button" class="btn btn-sm" data-action="link">Link WhatsApp</button>
-          <button type="button" class="btn btn-sm" data-action="copy-key">Copy Client Key</button>
-          <button type="button" class="btn btn-sm" data-action="rotate-key">Rotate Key</button>
+          <button type="button" class="btn btn-sm" data-action="welcome">Edit Welcome</button>
+          <button type="button" class="btn btn-sm" data-action="link">WhatsApp &amp; Pay</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="copy-key">Copy Key</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-action="rotate-key">Rotate</button>
           ${t.id !== 'default' ? '<button type="button" class="btn btn-sm btn-danger" data-action="delete">Delete</button>' : ''}
         </div>
       `;
@@ -291,6 +414,11 @@
       div.querySelector('[data-action="select"]').addEventListener('click', async () => {
         await selectTenant(t.id);
         switchTab('conversations');
+      });
+
+      div.querySelector('[data-action="welcome"]').addEventListener('click', async () => {
+        await selectTenant(t.id);
+        switchTab('welcome');
       });
 
       div.querySelector('[data-action="link"]').addEventListener('click', async () => {
@@ -323,7 +451,7 @@
       const delBtn = div.querySelector('[data-action="delete"]');
       if (delBtn) {
         delBtn.addEventListener('click', async () => {
-          if (!confirm(`Permanently disconnect and delete "${t.name}" (${t.id}) and all its chats/leads?`)) return;
+          if (!confirm(`Permanently disconnect and delete "${t.name}" (${t.id}) and all its chats/leads/orders?`)) return;
           try {
             await api(`/tenants/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
             if (state.activeTenantId === t.id) {
@@ -352,27 +480,48 @@
 
   async function loadOverview() {
     const data = await api('/overview');
+    const tenant = data.tenant || {};
+    const activeCurrency = tenant.currency || 'GHS';
+
     els.statCustomers.textContent = data.stats.totalCustomers;
     els.statConversations.textContent = data.stats.totalConversations;
     els.statNeedsHuman.textContent = data.stats.needsHumanAttention;
-    els.statLeads.textContent = data.stats.totalLeads;
     els.statOrders.textContent = data.stats.paidOrders ?? 0;
-    els.statMessages.textContent = data.stats.totalMessages;
-    const activeCurrency = data.tenant?.currency || 'GHS';
+    els.statRevenue.textContent = formatMoney(data.stats.paidRevenueMinor ?? 0, activeCurrency);
+    els.statLeads.textContent = data.stats.totalLeads;
+
     els.ordersRevenueSummary.textContent = `Total Orders: ${data.stats.totalOrders ?? 0} • Paid: ${data.stats.paidOrders ?? 0} • Revenue: ${formatMoney(data.stats.paidRevenueMinor ?? 0, activeCurrency)}`;
 
-    state.globalPaused = Boolean(data.settings.global_automation_paused);
-    els.globalPauseBtn.textContent = state.globalPaused ? 'Resume Bot AI' : 'Pause Bot AI';
+    // Sidebar live badge pills
+    if (data.stats.needsHumanAttention > 0) {
+      els.navNeedsHumanPill.textContent = String(data.stats.needsHumanAttention);
+      els.navNeedsHumanPill.classList.remove('hidden');
+    } else {
+      els.navNeedsHumanPill.classList.add('hidden');
+    }
+    if ((data.stats.paidOrders ?? 0) > 0) {
+      els.navOrdersPill.textContent = String(data.stats.paidOrders);
+      els.navOrdersPill.classList.remove('hidden');
+    } else {
+      els.navOrdersPill.classList.add('hidden');
+    }
 
-    const tenant = data.tenant || {};
+    state.globalPaused = Boolean(data.settings.global_automation_paused);
+    els.globalPauseBtn.textContent = state.globalPaused ? '▶ Resume Bot AI' : '⏸ Pause Bot AI';
+    els.sidebarAiBadge.textContent = state.globalPaused ? 'Paused' : 'Active';
+    els.sidebarAiBadge.className = state.globalPaused ? 'badge paused' : 'badge connected';
+
     populateProfileForm(tenant);
 
     const wa = data.whatsappStatus || {};
-    els.waCardTitle.textContent = `WhatsApp Link — ${tenant.name || state.activeTenantId}`;
+    els.waCardTitle.textContent = `WhatsApp Direct Link — ${tenant.name || state.activeTenantId}`;
     els.waStatusBadge.textContent = wa.connected
       ? `Connected${wa.connectedPhone ? ' (+' + wa.connectedPhone + ')' : ''}`
       : (wa.state || 'Disconnected');
-    els.waStatusBadge.className = `badge ${wa.connected ? 'connected' : 'human'}`;
+    els.waStatusBadge.className = `badge ${wa.connected ? 'connected' : 'disconnected'}`;
+    els.sidebarWaBadge.textContent = wa.connected ? 'Connected' : 'Offline';
+    els.sidebarWaBadge.className = `badge ${wa.connected ? 'connected' : 'disconnected'}`;
+
     els.waStorageInfo.textContent = `Bot ID: ${state.activeTenantId} • Provider: ${wa.provider || 'baileys'} • Session Storage: ${wa.authStorage || data.storageMode} • DB Mode: ${data.storageMode}`;
 
     if ((wa.pairingPhone || tenant.pairing_phone) && !els.waPhoneInput.value) {
@@ -444,43 +593,44 @@
       const bubble = document.createElement('div');
       const cls = m.sender_type === 'human_admin' ? 'human_admin' : m.direction;
       bubble.className = `bubble ${cls}`;
+      const ts = new Date(m.created_at).toLocaleString();
       bubble.innerHTML = `
         <div>${escapeHtml(m.content)}</div>
-        <span class="bubble-meta">${escapeHtml(m.sender_type)} • ${new Date(m.created_at).toLocaleString()}</span>
+        <span class="bubble-meta">${escapeHtml(m.sender_type)} • ${escapeHtml(m.message_type)} • ${escapeHtml(ts)}</span>
       `;
       els.messageThread.appendChild(bubble);
     }
     els.messageThread.scrollTop = els.messageThread.scrollHeight;
-    loadConversations().catch(() => {});
+    await loadConversations();
   }
 
   async function loadLeads() {
     const data = await api('/leads');
     els.leadsTableBody.innerHTML = '';
     if (data.leads.length === 0) {
-      els.leadsTableBody.innerHTML = '<tr><td colspan="5" class="muted">No enquiries collected for this bot yet.</td></tr>';
+      els.leadsTableBody.innerHTML = '<tr><td colspan="5" class="muted">No leads collected yet for this bot.</td></tr>';
       return;
     }
 
+    const statuses = ['new', 'discovering', 'qualified', 'handover_requested', 'contacted', 'closed'];
     for (const l of data.leads) {
       const tr = document.createElement('tr');
+      const opts = statuses
+        .map((s) => `<option value="${s}" ${l.status === s ? 'selected' : ''}>${s}</option>`)
+        .join('');
       tr.innerHTML = `
-        <td><strong>${escapeHtml(l.customer_name || 'Unknown')}</strong><br/><span class="muted">${escapeHtml(l.phone)}</span><br/><span class="muted">${escapeHtml(l.customer_email || '')}</span></td>
-        <td>${escapeHtml(l.service_category || 'General')}<br/><span class="muted">${escapeHtml(l.project_type || '')}</span></td>
-        <td>${escapeHtml(l.summary || l.purpose || l.business_problem || '')}</td>
-        <td>${escapeHtml(l.timeline || 'TBD')}<br/><span class="muted">${escapeHtml(l.budget || 'Not specified')}</span></td>
-        <td>
-          <select data-lead-id="${escapeHtml(l.id)}">
-            ${['new', 'discovering', 'qualified', 'handover_requested', 'contacted', 'closed']
-              .map((s) => `<option value="${s}" ${l.status === s ? 'selected' : ''}>${s}</option>`)
-              .join('')}
-          </select>
-        </td>
+        <td><strong>${escapeHtml(l.customer_name || 'Unknown')}</strong><br /><span class="muted">${escapeHtml(l.phone || '')}</span></td>
+        <td>${escapeHtml(l.service_category || '-')}<br /><span class="muted">${escapeHtml(l.project_type || '')}</span></td>
+        <td>${escapeHtml(l.summary || l.purpose || l.business_problem || '-')}</td>
+        <td>${escapeHtml(l.timeline || '-')}<br /><span class="muted">${escapeHtml(l.budget || '')}</span></td>
+        <td><select class="lead-status-select">${opts}</select></td>
       `;
-      const sel = tr.querySelector('select');
-      sel.addEventListener('change', async () => {
+      tr.querySelector('.lead-status-select').addEventListener('change', async (e) => {
         try {
-          await api(`/leads/${l.id}`, { method: 'PATCH', body: JSON.stringify({ status: sel.value }) });
+          await api(`/leads/${l.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: e.target.value })
+          });
           showBanner('Lead status updated.');
         } catch (err) {
           showBanner(err.message, true);
@@ -494,7 +644,7 @@
     const data = await api('/knowledge');
     els.knowledgeList.innerHTML = '';
     if (data.items.length === 0) {
-      els.knowledgeList.innerHTML = '<p class="muted">No knowledge base items yet. Add one on the right!</p>';
+      els.knowledgeList.innerHTML = '<p class="muted">No knowledge base items configured yet for this bot.</p>';
       return;
     }
     for (const item of data.items) {
@@ -531,7 +681,8 @@
     for (const p of items) {
       const div = document.createElement('div');
       div.className = 'list-item';
-      const stockLabel = p.stock_quantity === null || p.stock_quantity === undefined ? 'Unlimited' : `${p.stock_quantity} in stock`;
+      const stockLabel =
+        p.stock_quantity === null || p.stock_quantity === undefined ? 'Unlimited' : `${p.stock_quantity} in stock`;
       div.innerHTML = `
         <div class="list-item-head">
           <span><strong>${escapeHtml(p.name)}</strong> (${formatMoney(p.price_minor, p.currency)})</span>
@@ -539,7 +690,7 @@
         </div>
         <p class="muted">SKU: ${escapeHtml(p.sku)} • ${stockLabel} • ${p.is_active ? 'Active' : 'Hidden'}</p>
         ${p.description ? `<p class="muted">${escapeHtml(p.description)}</p>` : ''}
-        <div class="inline-actions" style="margin-top:0.4rem;">
+        <div class="inline-actions" style="margin-top:0.45rem;">
           <button type="button" class="btn btn-sm" data-action="edit">Edit</button>
           <button type="button" class="btn btn-sm btn-danger" data-action="delete">Delete</button>
         </div>
@@ -548,7 +699,7 @@
         els.prodId.value = p.id;
         els.prodName.value = p.name;
         els.prodSku.value = p.sku || '';
-        els.prodPrice.value = ((Number(p.price_minor || 0)) / 100).toFixed(2);
+        els.prodPrice.value = (Number(p.price_minor || 0) / 100).toFixed(2);
         els.prodCategory.value = p.category || 'General';
         els.prodStock.value = p.stock_quantity ?? '';
         els.prodActive.checked = Boolean(p.is_active);
@@ -596,9 +747,7 @@
         <td>${escapeHtml(o.customer_name || 'Customer')}<br /><span class="muted">${escapeHtml(o.customer_phone || '')}</span></td>
         <td>${itemsHtml || '<span class="muted">—</span>'}<br /><span class="muted">${fulfill}</span></td>
         <td><strong>${formatMoney(o.total_minor, o.currency)}</strong><br /><span class="badge ${o.payment_status === 'paid' ? 'connected' : ''}">${escapeHtml(o.payment_status)}</span>${o.payment_method ? `<br /><span class="muted">${escapeHtml(o.payment_method)}</span>` : ''}</td>
-        <td>
-          <select class="order-status-select">${opts}</select>
-        </td>
+        <td><select class="order-status-select">${opts}</select></td>
       `;
       tr.querySelector('.order-status-select').addEventListener('change', async (e) => {
         try {
@@ -636,7 +785,16 @@
     }
   }
 
-  // Event wiring
+  // --- Event Listeners ---
+
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  document.querySelectorAll('.stat-card[data-jump]').forEach((card) => {
+    card.addEventListener('click', () => switchTab(card.dataset.jump));
+  });
+
   els.saveKeyBtn.addEventListener('click', () => {
     state.adminKey = els.adminKeyInput.value.trim();
     localStorage.setItem('wa_admin_key', state.adminKey);
@@ -644,13 +802,101 @@
     refreshAll();
   });
 
-  els.tenantSelect.addEventListener('change', () => {
-    selectTenant(els.tenantSelect.value);
-  });
-
+  els.tenantSelect.addEventListener('change', () => selectTenant(els.tenantSelect.value));
   els.refreshBtn.addEventListener('click', refreshAll);
   els.filterNeedsHuman.addEventListener('change', () => loadConversations().catch(() => {}));
+  els.orderStatusFilter.addEventListener('change', () => loadOrders().catch(() => {}));
 
+  // Live preview updates as user types welcome message
+  [els.profWelcome, els.profName, els.profOwner, els.profScreening, els.profCommerceEnabled].forEach((el) => {
+    el.addEventListener('input', renderWelcomePreview);
+    el.addEventListener('change', renderWelcomePreview);
+  });
+
+  els.loadDefaultWelcomeBtn.addEventListener('click', () => {
+    els.profWelcome.value = computeAutomaticWelcome();
+    renderWelcomePreview();
+    els.profWelcome.focus();
+  });
+
+  els.clearWelcomeBtn.addEventListener('click', () => {
+    els.profWelcome.value = '';
+    renderWelcomePreview();
+    showBanner('Editor cleared—click Save to revert to the automatic default welcome message.');
+  });
+
+  // Save Welcome Message & Bot Setup
+  els.welcomeBehaviorForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/bot-profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: els.profName.value.trim(),
+          owner_name: els.profOwner.value.trim(),
+          bot_role: els.profRole.value.trim(),
+          welcome_message: els.profWelcome.value.trim(),
+          system_instructions: els.profInstructions.value.trim(),
+          purpose_screening_enabled: els.profScreening.checked,
+          handover_phone: els.profHandoverPhone.value.trim(),
+          order_alert_phone: els.profOrderAlertPhone.value.trim(),
+          notification_email: els.profEmail.value.trim(),
+          notification_webhook_url: els.profWebhook.value.trim()
+        })
+      });
+      showBanner('Welcome message & bot setup saved live!');
+      await refreshAll();
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  });
+
+  // Save WhatsApp Cloud API & Paystack Payment Settings
+  els.connectionsPaymentsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/bot-profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          whatsapp_provider: els.profWhatsappProvider.value,
+          meta_phone_number_id: els.profMetaPhoneId.value.trim(),
+          meta_waba_id: els.profMetaWabaId.value.trim(),
+          meta_access_token: els.profMetaAccessToken.value.trim() || undefined,
+          commerce_enabled: els.profCommerceEnabled.checked,
+          currency: els.profCurrency.value,
+          delivery_fee: els.profDeliveryFee.value,
+          paystack_secret_key: els.profPaystackSecret.value.trim() || undefined,
+          paystack_public_key: els.profPaystackPublic.value.trim(),
+          payment_link_enabled: els.profPayLinkEnabled.checked,
+          momo_direct_enabled: els.profMomoDirectEnabled.checked
+        })
+      });
+      showBanner('WhatsApp & Paystack payment settings saved!');
+      await refreshAll();
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  });
+
+  els.copyMetaWebhookBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(els.metaWebhookUrl.textContent || '');
+      showBanner('Copied Meta Webhook URL.');
+    } catch {
+      showBanner(els.metaWebhookUrl.textContent || '');
+    }
+  });
+
+  els.copyPaystackWebhookBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(els.paystackWebhookUrl.textContent || '');
+      showBanner('Copied Paystack Webhook URL.');
+    } catch {
+      showBanner(els.paystackWebhookUrl.textContent || '');
+    }
+  });
+
+  // AI Auto-Builder & Client Bot Creation
   function renderGeneratedKbPreview(items = []) {
     if (!items || items.length === 0) {
       els.generatedKbPreview.innerHTML = '';
@@ -663,7 +909,7 @@
           `<div style="margin-top:0.35rem;"><strong>[${escapeHtml(it.category)}] ${escapeHtml(it.title)}</strong>: ${escapeHtml(it.content)}</div>`
       )
       .join('');
-    els.generatedKbPreview.innerHTML = `<strong>Auto-Generated Knowledge Base (${items.length} items — saved automatically on create):</strong>${listHtml}`;
+    els.generatedKbPreview.innerHTML = `<strong>Auto-Generated Knowledge Base (${items.length} items):</strong>${listHtml}`;
     els.generatedKbPreview.classList.remove('hidden');
   }
 
@@ -693,7 +939,7 @@
       state.generatedKnowledgeItems = Array.isArray(g.knowledge_items) ? g.knowledge_items : [];
       renderGeneratedKbPreview(state.generatedKnowledgeItems);
       els.advancedClientOptions.open = true;
-      showBanner(`Generated welcome message, AI logic & ${state.generatedKnowledgeItems.length} Knowledge Base items (${res.provider}). Review below or click Create Client Bot!`);
+      showBanner(`Generated welcome message, AI logic & ${state.generatedKnowledgeItems.length} Knowledge Base items (${res.provider}).`);
     } catch (err) {
       showBanner(err.message, true);
     } finally {
@@ -739,7 +985,7 @@
       const kbNote = res.knowledgeItemsSeeded ? ` • ${res.knowledgeItemsSeeded} KB items created` : '';
       els.newClientKeyBox.textContent = `Created "${created.name}" (${created.id})${kbNote}! Scoped Client Admin Key: ${created.admin_api_key}`;
       els.newClientKeyBox.classList.remove('hidden');
-      showBanner(`Client bot "${created.name}" is ready with AI logic & Knowledge Base! Link their WhatsApp under WhatsApp Link.`);
+      showBanner(`Client bot "${created.name}" created! Customize its Welcome Message or link WhatsApp anytime.`);
       await selectTenant(created.id);
     } catch (err) {
       showBanner(err.message, true);
@@ -747,82 +993,6 @@
       els.createTenantSubmitBtn.disabled = false;
       els.createTenantSubmitBtn.textContent = origBtn;
     }
-  });
-
-  els.botProfileForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await api('/bot-profile', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: els.profName.value.trim(),
-          owner_name: els.profOwner.value.trim(),
-          bot_role: els.profRole.value.trim(),
-          handover_phone: els.profHandoverPhone.value.trim(),
-          notification_email: els.profEmail.value.trim(),
-          notification_webhook_url: els.profWebhook.value.trim(),
-          welcome_message: els.profWelcome.value.trim(),
-          system_instructions: els.profInstructions.value.trim(),
-          purpose_screening_enabled: els.profScreening.checked,
-          whatsapp_provider: els.profWhatsappProvider.value,
-          meta_phone_number_id: els.profMetaPhoneId.value.trim(),
-          meta_waba_id: els.profMetaWabaId.value.trim(),
-          meta_access_token: els.profMetaAccessToken.value.trim() || undefined,
-          commerce_enabled: els.profCommerceEnabled.checked,
-          currency: els.profCurrency.value,
-          delivery_fee: els.profDeliveryFee.value,
-          paystack_secret_key: els.profPaystackSecret.value.trim() || undefined,
-          paystack_public_key: els.profPaystackPublic.value.trim(),
-          order_alert_phone: els.profOrderAlertPhone.value.trim(),
-          payment_link_enabled: els.profPayLinkEnabled.checked,
-          momo_direct_enabled: els.profMomoDirectEnabled.checked
-        })
-      });
-      showBanner('Bot profile, Meta Cloud API & Payment settings saved.');
-      await refreshAll();
-    } catch (err) {
-      showBanner(err.message, true);
-    }
-  });
-
-  els.orderStatusFilter.addEventListener('change', () => loadOrders().catch(() => {}));
-
-  els.productForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      const id = els.prodId.value.trim();
-      const payload = {
-        name: els.prodName.value.trim(),
-        sku: els.prodSku.value.trim() || undefined,
-        price: els.prodPrice.value,
-        category: els.prodCategory.value.trim() || 'General',
-        stock_quantity: els.prodStock.value === '' ? null : Number(els.prodStock.value),
-        is_active: els.prodActive.checked,
-        description: els.prodDesc.value.trim()
-      };
-      if (id) {
-        await api(`/products/${encodeURIComponent(id)}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload)
-        });
-      } else {
-        await api('/products', {
-          method: 'POST',
-          body: JSON.stringify(payload)
-        });
-      }
-      els.productForm.reset();
-      els.prodId.value = '';
-      showBanner('Product saved to catalog.');
-      await loadCatalog();
-    } catch (err) {
-      showBanner(err.message, true);
-    }
-  });
-
-  els.prodResetBtn.addEventListener('click', () => {
-    els.productForm.reset();
-    els.prodId.value = '';
   });
 
   els.globalPauseBtn.addEventListener('click', async () => {
@@ -925,6 +1095,44 @@
 
   els.kbResetBtn.addEventListener('click', () => els.kbForm.reset());
 
+  els.productForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const id = els.prodId.value.trim();
+      const payload = {
+        name: els.prodName.value.trim(),
+        sku: els.prodSku.value.trim() || undefined,
+        price: els.prodPrice.value,
+        category: els.prodCategory.value.trim() || 'General',
+        stock_quantity: els.prodStock.value === '' ? null : Number(els.prodStock.value),
+        is_active: els.prodActive.checked,
+        description: els.prodDesc.value.trim()
+      };
+      if (id) {
+        await api(`/products/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+      } else {
+        await api('/products', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+      }
+      els.productForm.reset();
+      els.prodId.value = '';
+      showBanner('Product saved to catalog.');
+      await loadCatalog();
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  });
+
+  els.prodResetBtn.addEventListener('click', () => {
+    els.productForm.reset();
+    els.prodId.value = '';
+  });
+
   els.waPairForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const phone = els.waPhoneInput.value.trim();
@@ -957,9 +1165,11 @@
     }
   });
 
-  document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-  });
+  // Restore last visited tab (defaulting to conversations)
+  const savedTab = localStorage.getItem('wa_active_tab');
+  if (savedTab && PAGE_META[savedTab]) {
+    switchTab(savedTab);
+  }
 
   refreshAll();
 })();

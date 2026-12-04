@@ -3,443 +3,628 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WhatsApp Business Assistant — Multi-Client Admin Portal</title>
+  <title>WhatsApp Business Assistant — Admin Portal</title>
   <link rel="stylesheet" href="/admin/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="dot"></span>
-      <div>
-        <h1 id="portalTitle">WhatsApp Business Assistant</h1>
-        <p id="portalSubtitle" class="subtitle">Multi-Client Operations & Lead Management</p>
+  <div class="app-shell">
+    <!-- LEFT NAVIGATION SIDEBAR -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">WA</div>
+        <div>
+          <h1 id="portalTitle">WhatsApp Assistant</h1>
+          <p id="portalSubtitle" class="subtitle">Multi-Client Bot Studio</p>
+        </div>
       </div>
-    </div>
-    <div class="topbar-actions">
-      <label id="tenantSwitcherBox" class="auth-box hidden">
-        <span>Active Bot</span>
+
+      <!-- Active Bot Switcher (Visible to Master Admin) -->
+      <div id="tenantSwitcherBox" class="bot-switcher-card hidden">
+        <div class="bot-switcher-label">
+          <span>Active Bot</span>
+          <span id="roleBadge" class="badge master hidden">Master</span>
+        </div>
         <select id="tenantSelect"></select>
-      </label>
-      <span id="roleBadge" class="badge hidden"></span>
-      <label class="auth-box">
-        <span>Access Key</span>
-        <input id="adminKeyInput" type="password" placeholder="Master or Client Bot Key" />
-        <button id="saveKeyBtn" class="btn btn-primary">Connect</button>
-      </label>
-      <button id="globalPauseBtn" class="btn btn-warning">Pause Bot AI</button>
-      <button id="refreshBtn" class="btn">Refresh</button>
-    </div>
-  </header>
-
-  <main class="container">
-    <section class="stats-grid" id="statsGrid">
-      <div class="stat-card"><span class="stat-label">Customers</span><strong id="statCustomers">0</strong></div>
-      <div class="stat-card"><span class="stat-label">Conversations</span><strong id="statConversations">0</strong></div>
-      <div class="stat-card alert"><span class="stat-label">Needs Human</span><strong id="statNeedsHuman">0</strong></div>
-      <div class="stat-card"><span class="stat-label">Project Leads</span><strong id="statLeads">0</strong></div>
-      <div class="stat-card"><span class="stat-label">Paid Orders</span><strong id="statOrders">0</strong></div>
-      <div class="stat-card"><span class="stat-label">Messages</span><strong id="statMessages">0</strong></div>
-    </section>
-
-    <nav class="tabs">
-      <button id="tabBtnClients" class="tab hidden" data-tab="clients">Client Bots</button>
-      <button class="tab active" data-tab="conversations">Conversations</button>
-      <button class="tab" data-tab="orders">Orders & Payments</button>
-      <button class="tab" data-tab="catalog">Product Catalog</button>
-      <button class="tab" data-tab="leads">Leads & Enquiries</button>
-      <button class="tab" data-tab="knowledge">Services & Knowledge Base</button>
-      <button class="tab" data-tab="whatsapp">Meta Cloud API & Bot Settings</button>
-    </nav>
-
-    <div id="statusBanner" class="banner hidden"></div>
-
-    <!-- CLIENT BOTS TAB (MASTER ADMIN ONLY) -->
-    <section id="tab-clients" class="panel grid-2 hidden">
-      <div class="card">
-        <div class="card-header">
-          <h2>All Client Bots</h2>
-          <span id="clientCountBadge" class="badge">0 bots</span>
-        </div>
-        <div id="newClientKeyBox" class="summary-box hidden"></div>
-        <div id="tenantsList" class="list"></div>
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <h2>Add New Client Bot</h2>
-          <span class="badge connected">AI Auto-Builder</span>
+      <nav class="nav-sections">
+        <div class="nav-group">
+          <span class="nav-group-title">Inbox &amp; Sales</span>
+          <button type="button" class="nav-item active" data-tab="conversations">
+            <span class="nav-item-left"><span class="nav-icon">💬</span><span>Conversations</span></span>
+            <span id="navNeedsHumanPill" class="nav-pill warn hidden">0</span>
+          </button>
+          <button type="button" class="nav-item" data-tab="orders">
+            <span class="nav-item-left"><span class="nav-icon">🛒</span><span>Orders &amp; Payments</span></span>
+            <span id="navOrdersPill" class="nav-pill good hidden">0</span>
+          </button>
+          <button type="button" class="nav-item" data-tab="catalog">
+            <span class="nav-item-left"><span class="nav-icon">🛍️</span><span>Product Catalog</span></span>
+          </button>
+          <button type="button" class="nav-item" data-tab="leads">
+            <span class="nav-item-left"><span class="nav-icon">🎯</span><span>Leads &amp; Enquiries</span></span>
+          </button>
         </div>
-        <p class="muted">Just enter basic info &amp; a short description—AI automatically writes the welcome message, conversation logic, and Knowledge Base for you.</p>
-        <form id="createTenantForm" class="stack-form">
-          <div class="grid-form-2">
-            <label>Business Name *
-              <input id="newTenantName" type="text" placeholder="e.g. Glow Dental Clinic" required />
-            </label>
-            <label>Owner / Contact Name *
-              <input id="newTenantOwner" type="text" placeholder="e.g. Dr. Mensah" required />
-            </label>
-          </div>
-          <label>WhatsApp Number to Link
-            <input id="newTenantPairingPhone" type="text" placeholder="e.g. 233241234567" />
-          </label>
-          <label>Briefly Describe This Business (2–3 sentences) *
-            <textarea id="newTenantBrief" rows="4" placeholder="e.g. Dental clinic in East Legon doing teeth cleaning (GHS 300), whitening (GHS 800), and braces. Open Mon–Sat 8am–5pm. Ask customers what service they want and their preferred appointment day."></textarea>
-          </label>
-          <label class="checkbox-label">
-            <input id="newTenantScreening" type="checkbox" />
-            Enable "Business vs. Something Else" personal-chat screening
-          </label>
 
-          <div class="inline-actions" style="flex-wrap:wrap;">
-            <button type="button" id="generateSetupBtn" class="btn btn-ai">✨ Preview AI-Generated Logic</button>
-            <button type="submit" id="createTenantSubmitBtn" class="btn btn-primary">Create Client Bot</button>
-            <button type="reset" id="createTenantResetBtn" class="btn">Clear</button>
+        <div class="nav-group">
+          <span class="nav-group-title">Bot Setup &amp; Messages</span>
+          <button type="button" class="nav-item" data-tab="welcome">
+            <span class="nav-item-left"><span class="nav-icon">👋</span><span>Welcome Message &amp; AI</span></span>
+          </button>
+          <button type="button" class="nav-item" data-tab="knowledge">
+            <span class="nav-item-left"><span class="nav-icon">📚</span><span>Knowledge Base</span></span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <span class="nav-group-title">Connections</span>
+          <button type="button" class="nav-item" data-tab="whatsapp">
+            <span class="nav-item-left"><span class="nav-icon">🔌</span><span>WhatsApp &amp; Paystack</span></span>
+          </button>
+        </div>
+
+        <div id="navGroupAgency" class="nav-group hidden">
+          <span class="nav-group-title">Agency</span>
+          <button type="button" id="tabBtnClients" class="nav-item" data-tab="clients">
+            <span class="nav-item-left"><span class="nav-icon">🤖</span><span>Client Bots</span></span>
+            <span id="navClientCountPill" class="nav-pill">1</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-status-row">
+          <span>WhatsApp</span>
+          <span id="sidebarWaBadge" class="badge">Checking...</span>
+        </div>
+        <div class="sidebar-status-row">
+          <span>AI Automation</span>
+          <span id="sidebarAiBadge" class="badge connected">Active</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN WORKSPACE -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-title-area">
+          <div>
+            <h2 id="pageHeading">Conversations</h2>
+            <p id="pageSubheading" class="subtitle">Monitor customer chats, reply manually, and pause or resume AI.</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <label class="auth-box">
+            <span>Key</span>
+            <input id="adminKeyInput" type="password" placeholder="Master or Client Key" />
+            <button id="saveKeyBtn" type="button" class="btn btn-primary btn-sm">Connect</button>
+          </label>
+          <button id="globalPauseBtn" type="button" class="btn btn-warning btn-sm">Pause Bot AI</button>
+          <button id="refreshBtn" type="button" class="btn btn-ghost btn-sm">↻ Refresh</button>
+        </div>
+      </header>
+
+      <main class="container">
+        <!-- KPI SUMMARY STRIP -->
+        <section class="stats-grid" id="statsGrid">
+          <div class="stat-card" data-jump="conversations">
+            <span class="stat-label">Customers</span>
+            <strong id="statCustomers">0</strong>
+          </div>
+          <div class="stat-card" data-jump="conversations">
+            <span class="stat-label">Conversations</span>
+            <strong id="statConversations">0</strong>
+          </div>
+          <div class="stat-card alert" data-jump="conversations">
+            <span class="stat-label">Needs Human</span>
+            <strong id="statNeedsHuman">0</strong>
+          </div>
+          <div class="stat-card accent" data-jump="orders">
+            <span class="stat-label">Paid Orders</span>
+            <strong id="statOrders">0</strong>
+          </div>
+          <div class="stat-card accent" data-jump="orders">
+            <span class="stat-label">Paid Revenue</span>
+            <strong id="statRevenue">GHS 0.00</strong>
+          </div>
+          <div class="stat-card" data-jump="leads">
+            <span class="stat-label">Project Leads</span>
+            <strong id="statLeads">0</strong>
+          </div>
+        </section>
+
+        <div id="statusBanner" class="banner hidden"></div>
+
+        <!-- 1. CONVERSATIONS TAB -->
+        <section id="tab-conversations" class="panel grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2>Customer Conversations</h2>
+              <label class="checkbox-label">
+                <input type="checkbox" id="filterNeedsHuman" /> Needs Human Only
+              </label>
+            </div>
+            <div id="conversationList" class="list"></div>
           </div>
 
-          <details id="advancedClientOptions" class="advanced-box">
-            <summary>Review / Customize Generated Logic &amp; Advanced Options (Optional)</summary>
-            <div class="stack-form" style="margin-top:0.75rem;">
-              <div class="grid-form-2">
-                <label>Bot ID / Slug (auto-generated if blank)
-                  <input id="newTenantId" type="text" placeholder="e.g. glow-dental" />
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 id="activeConvTitle">Select a conversation</h2>
+                <p id="activeConvMeta" class="muted"></p>
+              </div>
+              <div class="inline-actions" id="convControls" style="display:none">
+                <button id="togglePauseBtn" type="button" class="btn btn-sm">Pause AI</button>
+                <button id="deleteCustomerBtn" type="button" class="btn btn-sm btn-danger">Delete Data</button>
+              </div>
+            </div>
+            <div id="activeConvSummary" class="summary-box hidden"></div>
+            <div id="messageThread" class="thread"></div>
+            <form id="manualReplyForm" class="reply-form hidden">
+              <input id="manualReplyInput" type="text" placeholder="Type a manual reply (auto-pauses AI for this chat)..." required />
+              <button type="submit" class="btn btn-primary">Send Reply</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- 2. DEDICATED WELCOME MESSAGE & AI SETUP TAB -->
+        <section id="tab-welcome" class="panel stack-gap hidden">
+          <div class="grid-2-equal">
+            <!-- Left: Welcome Message & Bot Behavior Form -->
+            <div class="card">
+              <div class="card-header">
+                <h2>👋 Welcome Message &amp; Bot Identity</h2>
+                <span id="profileTenantIdBadge" class="badge">default</span>
+              </div>
+              <p class="card-desc">
+                Edit the exact greeting first-time customers receive when they message your WhatsApp bot. Leave blank to use the automatic default greeting.
+              </p>
+
+              <form id="welcomeBehaviorForm" class="stack-form">
+                <label>
+                  <span>Welcome Message (First-Time Greeting)</span>
+                  <textarea
+                    id="profWelcome"
+                    rows="6"
+                    placeholder="Hello! 👋 Welcome to our business! How can we help you today?"
+                  ></textarea>
+                  <span class="field-hint">Tip: Wrap words in *asterisks* for WhatsApp <strong>bold</strong> text.</span>
                 </label>
-                <label>Handover Alert Number (defaults to bot number)
-                  <input id="newTenantHandoverPhone" type="text" placeholder="e.g. 233241234567" />
+
+                <div class="inline-actions">
+                  <button type="button" id="loadDefaultWelcomeBtn" class="btn btn-ghost btn-sm">Load Current Default Into Editor</button>
+                  <button type="button" id="clearWelcomeBtn" class="btn btn-ghost btn-sm">Reset to Automatic Default</button>
+                </div>
+
+                <label class="checkbox-label">
+                  <input id="profScreening" type="checkbox" />
+                  Enable "Business vs. Something Else" personal-chat screening
+                </label>
+
+                <hr class="divider" />
+
+                <div class="grid-form-2">
+                  <label>Business Name
+                    <input id="profName" type="text" required />
+                  </label>
+                  <label>Owner / Contact Name
+                    <input id="profOwner" type="text" required />
+                  </label>
+                </div>
+
+                <label>Business Type / Bot Role
+                  <input id="profRole" type="text" placeholder="e.g. online food delivery & restaurant assistant" />
+                </label>
+
+                <label>AI Instructions &amp; Tone Rules (Optional)
+                  <textarea
+                    id="profInstructions"
+                    rows="4"
+                    placeholder="Extra rules, tone, working hours, or sales instructions for the AI..."
+                  ></textarea>
+                </label>
+
+                <hr class="divider" />
+
+                <div class="grid-form-2">
+                  <label>Handover Alert WhatsApp Number
+                    <input id="profHandoverPhone" type="text" placeholder="e.g. 233200572859" />
+                  </label>
+                  <label>Order Paid Alert WhatsApp Number
+                    <input id="profOrderAlertPhone" type="text" placeholder="Defaults to handover number" />
+                  </label>
+                </div>
+
+                <div class="grid-form-2">
+                  <label>Alert Email (Optional)
+                    <input id="profEmail" type="email" placeholder="owner@business.com" />
+                  </label>
+                  <label>Alert Webhook URL (Optional)
+                    <input id="profWebhook" type="url" placeholder="https://hooks.slack.com/..." />
+                  </label>
+                </div>
+
+                <div class="inline-actions">
+                  <button type="submit" class="btn btn-primary">💾 Save Welcome Message &amp; Bot Setup</button>
+                </div>
+              </form>
+            </div>
+
+            <!-- Right: Live WhatsApp Preview -->
+            <div class="card">
+              <div class="card-header">
+                <h2>📱 Live WhatsApp Preview</h2>
+                <span id="welcomeModeBadge" class="badge connected">Custom</span>
+              </div>
+              <p class="card-desc">This is what a new customer sees on WhatsApp right after sending "Hi".</p>
+
+              <div class="wa-phone-mock">
+                <div class="wa-phone-header">
+                  <div id="waPreviewAvatar" class="wa-avatar">B</div>
+                  <div>
+                    <div id="waPreviewName" class="wa-phone-title">Your Business Bot</div>
+                    <div class="wa-phone-sub">AI Business Assistant • online</div>
+                  </div>
+                </div>
+                <div class="wa-phone-body">
+                  <div class="wa-mock-user">Hi</div>
+                  <div class="wa-mock-bot">
+                    <div id="waPreviewWelcomeText"></div>
+                    <span class="wa-mock-time">Just now ✓✓</span>
+                  </div>
+                  <div id="waPreviewButtons" class="wa-mock-buttons"></div>
+                </div>
+              </div>
+
+              <div class="summary-box">
+                <strong>Quick Tip:</strong> Changes save immediately to your live bot—no server restart needed. Customers who start a fresh chat (or return after the welcome reset window) will receive your updated greeting right away.
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. ORDERS & PAYMENTS TAB -->
+        <section id="tab-orders" class="panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Customer Orders &amp; Payments</h2>
+                <p id="ordersRevenueSummary" class="muted">Total Orders: 0 • Paid: 0 • Revenue: GHS 0.00</p>
+              </div>
+              <div class="inline-actions">
+                <select id="orderStatusFilter">
+                  <option value="">All Statuses</option>
+                  <option value="awaiting_payment">Awaiting Payment</option>
+                  <option value="paid">Paid</option>
+                  <option value="preparing">Preparing</option>
+                  <option value="out_for_delivery">Out for Delivery</option>
+                  <option value="completed">Completed</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Order #</th>
+                    <th>Customer</th>
+                    <th>Items &amp; Delivery</th>
+                    <th>Total &amp; Payment</th>
+                    <th>Status (Auto-notifies Customer)</th>
+                  </tr>
+                </thead>
+                <tbody id="ordersTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. PRODUCT CATALOG TAB -->
+        <section id="tab-catalog" class="panel grid-2 hidden">
+          <div class="card">
+            <div class="card-header">
+              <h2>Live Product / Menu Catalog</h2>
+              <span id="catalogCountBadge" class="badge">0 items</span>
+            </div>
+            <div id="catalogList" class="list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Add / Edit Product</h2>
+            </div>
+            <form id="productForm" class="stack-form">
+              <input id="prodId" type="hidden" />
+              <div class="grid-form-2">
+                <label>Product Name *
+                  <input id="prodName" type="text" placeholder="e.g. Jollof Rice & Grilled Chicken" required />
+                </label>
+                <label>SKU (auto if blank)
+                  <input id="prodSku" type="text" placeholder="e.g. jollof-chicken" />
                 </label>
               </div>
-              <label>Business Type / Role (auto-filled by AI)
-                <input id="newTenantRole" type="text" placeholder="Auto-generated from description..." />
+              <div class="grid-form-2">
+                <label>Price (e.g. 65.00) *
+                  <input id="prodPrice" type="number" step="0.01" min="0" placeholder="65.00" required />
+                </label>
+                <label>Category
+                  <input id="prodCategory" type="text" placeholder="e.g. Meals, Drinks, Shoes" value="General" />
+                </label>
+              </div>
+              <div class="grid-form-2">
+                <label>Stock Quantity (blank = unlimited)
+                  <input id="prodStock" type="number" min="0" placeholder="Unlimited" />
+                </label>
+                <label class="checkbox-label" style="margin-top:1.5rem;">
+                  <input id="prodActive" type="checkbox" checked /> Active (available to order)
+                </label>
+              </div>
+              <label>Short Description (Optional)
+                <textarea id="prodDesc" rows="2" placeholder="Served with coleslaw and shito..."></textarea>
               </label>
-              <label>Welcome Message (auto-filled by AI)
-                <textarea id="newTenantWelcome" rows="3" placeholder="Auto-generated from description..."></textarea>
-              </label>
-              <label>AI Conversation Logic &amp; Rules (auto-filled by AI)
-                <textarea id="newTenantInstructions" rows="4" placeholder="Auto-generated from description..."></textarea>
-              </label>
-              <div id="generatedKbPreview" class="summary-box hidden"></div>
+              <div class="inline-actions">
+                <button type="submit" class="btn btn-primary">Save Product</button>
+                <button type="button" id="prodResetBtn" class="btn btn-ghost">Clear</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- 5. LEADS TAB -->
+        <section id="tab-leads" class="panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <h2>Collected Project Enquiries &amp; Leads</h2>
+              <button id="exportCsvBtn" type="button" class="btn btn-sm">⬇ Download CSV</button>
             </div>
-          </details>
-        </form>
-      </div>
-    </section>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Client</th>
+                    <th>Service / Type</th>
+                    <th>Requirements Summary</th>
+                    <th>Timeline &amp; Budget</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="leadsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
 
-    <!-- CONVERSATIONS TAB -->
-    <section id="tab-conversations" class="panel grid-2">
-      <div class="card">
-        <div class="card-header">
-          <h2>Customer Conversations</h2>
-          <label class="checkbox-label">
-            <input type="checkbox" id="filterNeedsHuman" /> Needs Human Only
-          </label>
-        </div>
-        <div id="conversationList" class="list"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 id="activeConvTitle">Select a conversation</h2>
-            <p id="activeConvMeta" class="muted"></p>
-          </div>
-          <div class="inline-actions" id="convControls" style="display:none">
-            <button id="togglePauseBtn" class="btn btn-sm">Pause AI</button>
-            <button id="deleteCustomerBtn" class="btn btn-sm btn-danger">Delete Data</button>
-          </div>
-        </div>
-        <div id="activeConvSummary" class="summary-box hidden"></div>
-        <div id="messageThread" class="thread"></div>
-        <form id="manualReplyForm" class="reply-form hidden">
-          <input id="manualReplyInput" type="text" placeholder="Type a manual reply (pauses AI for this chat)..." required />
-          <button type="submit" class="btn btn-primary">Send Reply</button>
-        </form>
-      </div>
-    </section>
-
-    <!-- ORDERS & PAYMENTS TAB -->
-    <section id="tab-orders" class="panel hidden">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>Customer Orders & Payments</h2>
-            <p id="ordersRevenueSummary" class="muted">Paid revenue: GHS 0.00</p>
-          </div>
-          <div class="inline-actions">
-            <select id="orderStatusFilter">
-              <option value="">All Statuses</option>
-              <option value="awaiting_payment">Awaiting Payment</option>
-              <option value="paid">Paid</option>
-              <option value="preparing">Preparing</option>
-              <option value="out_for_delivery">Out for Delivery</option>
-              <option value="completed">Completed</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Order #</th>
-                <th>Customer</th>
-                <th>Items & Delivery</th>
-                <th>Total & Payment</th>
-                <th>Status (Auto-notifies Customer)</th>
-              </tr>
-            </thead>
-            <tbody id="ordersTableBody"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- PRODUCT CATALOG TAB -->
-    <section id="tab-catalog" class="panel grid-2 hidden">
-      <div class="card">
-        <div class="card-header">
-          <h2>Live Product / Menu Catalog</h2>
-          <span id="catalogCountBadge" class="badge">0 items</span>
-        </div>
-        <div id="catalogList" class="list"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2>Add / Edit Product</h2>
-        </div>
-        <form id="productForm" class="stack-form">
-          <input id="prodId" type="hidden" />
-          <div class="grid-form-2">
-            <label>Product Name *
-              <input id="prodName" type="text" placeholder="e.g. Jollof Rice & Grilled Chicken" required />
-            </label>
-            <label>SKU (auto if blank)
-              <input id="prodSku" type="text" placeholder="e.g. jollof-chicken" />
-            </label>
-          </div>
-          <div class="grid-form-2">
-            <label>Price (e.g. 65.00) *
-              <input id="prodPrice" type="number" step="0.01" min="0" placeholder="65.00" required />
-            </label>
-            <label>Category
-              <input id="prodCategory" type="text" placeholder="e.g. Meals, Drinks, Shoes" value="General" />
-            </label>
-          </div>
-          <div class="grid-form-2">
-            <label>Stock Quantity (blank = unlimited)
-              <input id="prodStock" type="number" min="0" placeholder="Unlimited" />
-            </label>
-            <label class="checkbox-label" style="margin-top:1.5rem;">
-              <input id="prodActive" type="checkbox" checked /> Active (available to order)
-            </label>
-          </div>
-          <label>Short Description (optional)
-            <textarea id="prodDesc" rows="2" placeholder="Served with coleslaw and shito..."></textarea>
-          </label>
-          <div class="inline-actions">
-            <button type="submit" class="btn btn-primary">Save Product</button>
-            <button type="button" id="prodResetBtn" class="btn">Clear</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <!-- LEADS TAB -->
-    <section id="tab-leads" class="panel hidden">
-      <div class="card">
-        <div class="card-header">
-          <h2>Collected Project Enquiries & Leads</h2>
-          <button id="exportCsvBtn" class="btn">Download CSV</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Client</th>
-                <th>Service / Type</th>
-                <th>Requirements Summary</th>
-                <th>Timeline & Budget</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="leadsTableBody"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- KNOWLEDGE BASE TAB -->
-    <section id="tab-knowledge" class="panel grid-2 hidden">
-      <div class="card">
-        <div class="card-header">
-          <h2>Approved Business Knowledge Base</h2>
-        </div>
-        <div id="knowledgeList" class="list"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2>Add / Update Knowledge Item</h2>
-        </div>
-        <form id="kbForm" class="stack-form">
-          <label>Slug (unique ID)
-            <input id="kbSlug" type="text" placeholder="e.g. service-teeth-whitening" required />
-          </label>
-          <label>Category
-            <select id="kbCategory">
-              <option value="service">Service</option>
-              <option value="pricing">Pricing</option>
-              <option value="faq">FAQ</option>
-              <option value="policy">Policy</option>
-              <option value="business_info">Business Info</option>
-            </select>
-          </label>
-          <label>Title
-            <input id="kbTitle" type="text" placeholder="Service or topic title" required />
-          </label>
-          <label>Approved Content
-            <textarea id="kbContent" rows="6" placeholder="Clear, business-friendly description the AI is allowed to share..." required></textarea>
-          </label>
-          <label class="checkbox-label">
-            <input id="kbActive" type="checkbox" checked /> Active (visible to AI)
-          </label>
-          <div class="inline-actions">
-            <button type="submit" class="btn btn-primary">Save Item</button>
-            <button type="button" id="kbResetBtn" class="btn">Clear Form</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <!-- WHATSAPP LINK & BOT SETTINGS TAB -->
-    <section id="tab-whatsapp" class="panel stack-gap hidden">
-      <div class="card">
-        <div class="card-header">
-          <h2 id="waCardTitle">WhatsApp Connection (8-Digit Pairing Code)</h2>
-          <span id="waStatusBadge" class="badge">Checking...</span>
-        </div>
-        <p id="waStorageInfo" class="muted">Session storage: checking...</p>
-        <div id="waPairingDisplay" class="summary-box hidden"></div>
-        <form id="waPairForm" class="reply-form">
-          <input id="waPhoneInput" type="text" placeholder="WhatsApp number with country code (e.g. 233200572859)" />
-          <button type="submit" class="btn btn-primary">Get Fresh Pairing Code</button>
-          <button type="button" id="waResetBtn" class="btn btn-danger">Reset Session</button>
-        </form>
-        <p class="muted">On the client's phone: WhatsApp → Linked Devices → Link a Device → Link with phone number instead.</p>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2>Active Bot Profile & Behavior</h2>
-          <span id="profileTenantIdBadge" class="badge">default</span>
-        </div>
-        <form id="botProfileForm" class="stack-form">
-          <div class="grid-form-2">
-            <label>Business Name
-              <input id="profName" type="text" required />
-            </label>
-            <label>Owner / Contact Name
-              <input id="profOwner" type="text" required />
-            </label>
-          </div>
-          <label>Business Type / Role
-            <input id="profRole" type="text" />
-          </label>
-          <div class="grid-form-2">
-            <label>Handover Alert WhatsApp Number
-              <input id="profHandoverPhone" type="text" placeholder="e.g. 233200572859" />
-            </label>
-            <label>Handover Alert Email (optional)
-              <input id="profEmail" type="email" placeholder="owner@business.com" />
-            </label>
-          </div>
-          <label>Handover Webhook URL (optional)
-            <input id="profWebhook" type="url" placeholder="https://hooks.slack.com/..." />
-          </label>
-          <label>Custom Welcome Message (optional)
-            <textarea id="profWelcome" rows="3" placeholder="Leave blank for automatic welcome message"></textarea>
-          </label>
-          <label>Custom AI Instructions (optional)
-            <textarea id="profInstructions" rows="3" placeholder="Extra rules, tone, or lead capture instructions for this bot"></textarea>
-          </label>
-          <label class="checkbox-label">
-            <input id="profScreening" type="checkbox" />
-            Enable "Business vs. Something Else" personal-chat screening
-          </label>
-
-          <hr style="border:0; border-top:1px solid #334155; margin:0.5rem 0;" />
-          <h3 style="margin:0.25rem 0;">Official Meta WhatsApp Cloud API (Multi-Tenant)</h3>
-          <p id="metaWebhookHelp" class="muted" style="margin:0;"></p>
-          <div class="grid-form-2">
-            <label>WhatsApp Connection Mode
-              <select id="profWhatsappProvider">
-                <option value="inherit">Inherit Global (.env)</option>
-                <option value="cloud_api">Official Meta Cloud API</option>
-                <option value="baileys">Baileys (QR / Pairing Code)</option>
-              </select>
-            </label>
-            <label>Meta Phone Number ID
-              <input id="profMetaPhoneId" type="text" placeholder="e.g. 123456789012345" />
-            </label>
-          </div>
-          <div class="grid-form-2">
-            <label>Meta WABA ID (optional)
-              <input id="profMetaWabaId" type="text" placeholder="WhatsApp Business Account ID" />
-            </label>
-            <label>Meta System User Access Token <span id="profMetaTokenStatus" class="muted"></span>
-              <input id="profMetaAccessToken" type="password" placeholder="Leave blank to keep saved / global token" />
-            </label>
+        <!-- 6. KNOWLEDGE BASE TAB -->
+        <section id="tab-knowledge" class="panel grid-2 hidden">
+          <div class="card">
+            <div class="card-header">
+              <h2>Approved Business Knowledge Base</h2>
+            </div>
+            <div id="knowledgeList" class="list"></div>
           </div>
 
-          <hr style="border:0; border-top:1px solid #334155; margin:0.5rem 0;" />
-          <h3 style="margin:0.25rem 0;">Automated Ordering &amp; Paystack Payments</h3>
-          <p id="paystackWebhookHelp" class="muted" style="margin:0;"></p>
-          <label class="checkbox-label">
-            <input id="profCommerceEnabled" type="checkbox" />
-            Enable Automated Order Taking, Catalog &amp; Payments for this bot
-          </label>
-          <div class="grid-form-2">
-            <label>Currency
-              <select id="profCurrency">
-                <option value="GHS">GHS (Ghana Cedis)</option>
-                <option value="NGN">NGN (Nigerian Naira)</option>
-                <option value="KES">KES (Kenyan Shilling)</option>
-                <option value="ZAR">ZAR (South African Rand)</option>
-                <option value="USD">USD (US Dollar)</option>
-              </select>
-            </label>
-            <label>Default Delivery Fee (e.g. 20.00)
-              <input id="profDeliveryFee" type="number" step="0.01" min="0" value="0" />
-            </label>
+          <div class="card">
+            <div class="card-header">
+              <h2>Add / Update Knowledge Item</h2>
+            </div>
+            <form id="kbForm" class="stack-form">
+              <label>Slug (unique ID)
+                <input id="kbSlug" type="text" placeholder="e.g. service-teeth-whitening" required />
+              </label>
+              <label>Category
+                <select id="kbCategory">
+                  <option value="service">Service</option>
+                  <option value="pricing">Pricing</option>
+                  <option value="faq">FAQ</option>
+                  <option value="policy">Policy</option>
+                  <option value="business_info">Business Info</option>
+                </select>
+              </label>
+              <label>Title
+                <input id="kbTitle" type="text" placeholder="Service or topic title" required />
+              </label>
+              <label>Approved Content
+                <textarea id="kbContent" rows="6" placeholder="Clear, business-friendly description the AI is allowed to share..." required></textarea>
+              </label>
+              <label class="checkbox-label">
+                <input id="kbActive" type="checkbox" checked /> Active (visible to AI)
+              </label>
+              <div class="inline-actions">
+                <button type="submit" class="btn btn-primary">Save Item</button>
+                <button type="button" id="kbResetBtn" class="btn btn-ghost">Clear Form</button>
+              </div>
+            </form>
           </div>
-          <div class="grid-form-2">
-            <label>Paystack Secret Key <span id="profPaystackSecretStatus" class="muted"></span>
-              <input id="profPaystackSecret" type="password" placeholder="sk_live_... or sk_test_... (leave blank to keep)" />
-            </label>
-            <label>Paystack Public Key (optional)
-              <input id="profPaystackPublic" type="text" placeholder="pk_live_... or pk_test_..." />
-            </label>
-          </div>
-          <label>Order Paid Alert WhatsApp Number (defaults to Handover Number)
-            <input id="profOrderAlertPhone" type="text" placeholder="e.g. 233241234567" />
-          </label>
-          <div class="grid-form-2">
-            <label class="checkbox-label">
-              <input id="profPayLinkEnabled" type="checkbox" checked />
-              Allow Paystack Payment Link (MoMo + Card)
-            </label>
-            <label class="checkbox-label">
-              <input id="profMomoDirectEnabled" type="checkbox" checked />
-              Allow Direct Mobile Money Prompt
-            </label>
+        </section>
+
+        <!-- 7. WHATSAPP & PAYSTACK CONNECTIONS TAB -->
+        <section id="tab-whatsapp" class="panel stack-gap hidden">
+          <!-- Baileys Direct Pairing Card -->
+          <div class="card">
+            <div class="card-header">
+              <h2 id="waCardTitle">WhatsApp Direct Link (8-Digit Pairing Code)</h2>
+              <span id="waStatusBadge" class="badge">Checking...</span>
+            </div>
+            <p id="waStorageInfo" class="muted">Session storage: checking...</p>
+            <div id="waPairingDisplay" class="summary-box hidden"></div>
+            <form id="waPairForm" class="reply-form">
+              <input id="waPhoneInput" type="text" placeholder="WhatsApp number with country code (e.g. 233200572859)" />
+              <button type="submit" class="btn btn-primary">Get Fresh Pairing Code</button>
+              <button type="button" id="waResetBtn" class="btn btn-danger">Reset Session</button>
+            </form>
+            <p class="muted">On your phone: WhatsApp → Linked Devices → Link a Device → Link with phone number instead.</p>
           </div>
 
-          <div class="inline-actions">
-            <button type="submit" class="btn btn-primary">Save Bot Settings</button>
+          <!-- Meta Cloud API + Paystack Settings Form -->
+          <form id="connectionsPaymentsForm" class="stack-gap">
+            <div class="card">
+              <div class="card-header">
+                <h2>💳 Automated Ordering &amp; Paystack Payments</h2>
+                <span class="badge connected">Works on Baileys &amp; Meta</span>
+              </div>
+              <p class="card-desc">Enable automated catalog ordering, Paystack Checkout Links (MoMo + Card), and Direct Mobile Money prompts.</p>
+
+              <div class="copy-url-box">
+                <span>Paystack Webhook: <code id="paystackWebhookUrl"></code></span>
+                <button type="button" id="copyPaystackWebhookBtn" class="btn btn-ghost btn-sm">Copy</button>
+              </div>
+
+              <label class="checkbox-label">
+                <input id="profCommerceEnabled" type="checkbox" />
+                Enable Automated Order Taking, Catalog &amp; Payments for this bot
+              </label>
+
+              <div class="grid-form-2">
+                <label>Currency
+                  <select id="profCurrency">
+                    <option value="GHS">GHS (Ghana Cedis)</option>
+                    <option value="NGN">NGN (Nigerian Naira)</option>
+                    <option value="KES">KES (Kenyan Shilling)</option>
+                    <option value="ZAR">ZAR (South African Rand)</option>
+                    <option value="USD">USD (US Dollar)</option>
+                  </select>
+                </label>
+                <label>Default Delivery Fee (e.g. 20.00)
+                  <input id="profDeliveryFee" type="number" step="0.01" min="0" value="0" />
+                </label>
+              </div>
+
+              <div class="grid-form-2">
+                <label>Paystack Secret Key <span id="profPaystackSecretStatus" class="field-hint"></span>
+                  <input id="profPaystackSecret" type="password" placeholder="sk_live_... or sk_test_... (leave blank to keep)" />
+                </label>
+                <label>Paystack Public Key (Optional)
+                  <input id="profPaystackPublic" type="text" placeholder="pk_live_... or pk_test_..." />
+                </label>
+              </div>
+
+              <div class="grid-form-2">
+                <label class="checkbox-label">
+                  <input id="profPayLinkEnabled" type="checkbox" checked />
+                  Allow Paystack Payment Link (MoMo + Card)
+                </label>
+                <label class="checkbox-label">
+                  <input id="profMomoDirectEnabled" type="checkbox" checked />
+                  Allow Direct Mobile Money Prompt
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>🏢 Official Meta WhatsApp Cloud API (Optional)</h2>
+                <span class="badge">Multi-Tenant</span>
+              </div>
+              <p class="card-desc">Switch this bot from Baileys to the official Meta Cloud API whenever you have a Meta Business account &amp; Phone Number ID.</p>
+
+              <div class="copy-url-box">
+                <span>Meta Webhook: <code id="metaWebhookUrl"></code></span>
+                <button type="button" id="copyMetaWebhookBtn" class="btn btn-ghost btn-sm">Copy</button>
+              </div>
+
+              <div class="grid-form-2">
+                <label>WhatsApp Connection Mode
+                  <select id="profWhatsappProvider">
+                    <option value="inherit">Inherit Global (.env)</option>
+                    <option value="baileys">Baileys (QR / Pairing Code)</option>
+                    <option value="cloud_api">Official Meta Cloud API</option>
+                  </select>
+                </label>
+                <label>Meta Phone Number ID
+                  <input id="profMetaPhoneId" type="text" placeholder="e.g. 123456789012345" />
+                </label>
+              </div>
+
+              <div class="grid-form-2">
+                <label>Meta WABA ID (Optional)
+                  <input id="profMetaWabaId" type="text" placeholder="WhatsApp Business Account ID" />
+                </label>
+                <label>Meta System User Access Token <span id="profMetaTokenStatus" class="field-hint"></span>
+                  <input id="profMetaAccessToken" type="password" placeholder="Leave blank to keep saved / global token" />
+                </label>
+              </div>
+
+              <div class="inline-actions">
+                <button type="submit" class="btn btn-primary">💾 Save Connection &amp; Payment Settings</button>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- 8. CLIENT BOTS TAB (MASTER ADMIN ONLY) -->
+        <section id="tab-clients" class="panel grid-2 hidden">
+          <div class="card">
+            <div class="card-header">
+              <h2>All Client Bots</h2>
+              <span id="clientCountBadge" class="badge">0 bots</span>
+            </div>
+            <div id="newClientKeyBox" class="summary-box hidden"></div>
+            <div id="tenantsList" class="list"></div>
           </div>
-        </form>
-      </div>
-    </section>
-  </main>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Add New Client Bot</h2>
+              <span class="badge connected">AI Auto-Builder</span>
+            </div>
+            <p class="card-desc">Enter basic info &amp; a short description—AI automatically writes the welcome message, conversation logic, and Knowledge Base for you.</p>
+            <form id="createTenantForm" class="stack-form">
+              <div class="grid-form-2">
+                <label>Business Name *
+                  <input id="newTenantName" type="text" placeholder="e.g. Glow Dental Clinic" required />
+                </label>
+                <label>Owner / Contact Name *
+                  <input id="newTenantOwner" type="text" placeholder="e.g. Dr. Mensah" required />
+                </label>
+              </div>
+              <label>WhatsApp Number to Link
+                <input id="newTenantPairingPhone" type="text" placeholder="e.g. 233241234567" />
+              </label>
+              <label>Briefly Describe This Business (2–3 sentences) *
+                <textarea id="newTenantBrief" rows="4" placeholder="e.g. Dental clinic in East Legon doing teeth cleaning (GHS 300), whitening (GHS 800), and braces. Open Mon–Sat 8am–5pm."></textarea>
+              </label>
+              <label class="checkbox-label">
+                <input id="newTenantScreening" type="checkbox" />
+                Enable "Business vs. Something Else" personal-chat screening
+              </label>
+
+              <div class="inline-actions">
+                <button type="button" id="generateSetupBtn" class="btn btn-ai">✨ Preview AI-Generated Logic</button>
+                <button type="submit" id="createTenantSubmitBtn" class="btn btn-primary">Create Client Bot</button>
+                <button type="reset" id="createTenantResetBtn" class="btn btn-ghost">Clear</button>
+              </div>
+
+              <details id="advancedClientOptions" class="advanced-box">
+                <summary>Review / Customize Generated Welcome Message &amp; Advanced Options</summary>
+                <div class="stack-form" style="margin-top:0.75rem;">
+                  <div class="grid-form-2">
+                    <label>Bot ID / Slug (auto-generated if blank)
+                      <input id="newTenantId" type="text" placeholder="e.g. glow-dental" />
+                    </label>
+                    <label>Handover Alert Number (defaults to bot number)
+                      <input id="newTenantHandoverPhone" type="text" placeholder="e.g. 233241234567" />
+                    </label>
+                  </div>
+                  <label>Business Type / Role (auto-filled by AI)
+                    <input id="newTenantRole" type="text" placeholder="Auto-generated from description..." />
+                  </label>
+                  <label>Welcome Message (auto-filled by AI)
+                    <textarea id="newTenantWelcome" rows="3" placeholder="Auto-generated from description..."></textarea>
+                  </label>
+                  <label>AI Conversation Logic &amp; Rules (auto-filled by AI)
+                    <textarea id="newTenantInstructions" rows="4" placeholder="Auto-generated from description..."></textarea>
+                  </label>
+                  <div id="generatedKbPreview" class="summary-box hidden"></div>
+                </div>
+              </details>
+            </form>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
 
   <script src="/admin/app.js"></script>
 </body>
