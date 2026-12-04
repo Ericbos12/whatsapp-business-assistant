@@ -534,3 +534,47 @@ test('Direct Mobile Money prompt flow (interactive product tap -> Direct MoMo ->
     await srv.close();
   }
 });
+
+test('One-Box /api/admin/train-bot extracts welcome message, knowledge base, and priced products from a single plain-English box', async () => {
+  const srv = await startTestServer();
+  try {
+    const brainText = [
+      'Welcome message: Hello! Welcome to Accra Grill House in Osu! What can we prepare for you today?',
+      'Working hours: Monday to Sunday, 10am to 10pm.',
+      'Menu:',
+      '- Tilapia & Banku - GHS 85',
+      '- Jollof & Chicken - GHS 60',
+      '- Fresh Sobolo - GHS 15'
+    ].join('\n');
+
+    const res = await fetch(`${srv.baseUrl}/api/admin/train-bot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Key': 'test_admin_key_123'
+      },
+      body: JSON.stringify({
+        name: 'Accra Grill House',
+        owner_name: 'Kofi',
+        brain_text: brainText,
+        purpose_screening_enabled: false
+      })
+    });
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.tenant.brain_text, brainText);
+    assert.match(json.tenant.welcome_message, /Welcome to Accra Grill House/i);
+    assert.ok(json.summary.knowledgeItemsUpdated >= 2);
+    assert.equal(json.summary.productsExtracted, 3);
+
+    const prodsRes = await fetch(`${srv.baseUrl}/api/admin/products`, {
+      headers: { 'X-Admin-Key': 'test_admin_key_123' }
+    });
+    const { products } = await prodsRes.json();
+    assert.equal(products.length, 3);
+    assert.ok(products.some((p) => p.name === 'Tilapia & Banku' && p.price_minor === 8500));
+    assert.ok(products.some((p) => p.name === 'Fresh Sobolo' && p.price_minor === 1500));
+  } finally {
+    await srv.close();
+  }
+});

@@ -19,17 +19,102 @@ function stripCodeFences(text) {
     .trim();
 }
 
-function buildFallbackBotSetup({ name, owner_name, brief, purpose_screening_enabled = false }) {
+function extractExplicitWelcomeFromBrief(brief = '') {
+  const text = String(brief || '');
+  const match = text.match(
+    /(?:^|\n)\s*(?:welcome\s*message|greeting|first\s*message|opening\s*message)\s*[:\-]\s*(.+?)(?=\n\s*(?:[A-Za-z][A-Za-z\s/]{2,30}\s*[:\-]|\n)|$)/is
+  );
+  if (match && match[1]) {
+    const cleaned = cleanText(match[1].replace(/^["'`]+|["'`]+$/g, ''), 1500);
+    if (cleaned.length >= 10) return cleaned;
+  }
+  return null;
+}
+
+function extractPricedProductsFromBrief(brief = '', defaultCurrency = 'GHS') {
+  const text = String(brief || '');
+  if (!text) return [];
+  const items = [];
+  const seen = new Set();
+
+  // Split by newlines, bullets, semicolons, or commas before price patterns
+  const chunks = text.split(/[\n;]+/);
+  for (const rawLine of chunks) {
+    const line = rawLine.replace(/^[\s•*\-\d.)]+/, '').trim();
+    if (!line || line.length < 4 || line.length > 160) continue;
+    // Skip delivery fee lines so they aren't added as products
+    if (/\b(delivery\s*fee|shipping\s*fee|dispatch\s*fee)\b/i.test(line)) continue;
+
+    // Match: "Item Name - GHS 60", "Item Name (GHS 300)", "Item Name: 45 cedis", "Item Name - $20"
+    const m =
+      line.match(
+        /^([A-Za-z0-9][A-Za-z0-9\s&/+'-]{1,60}?)\s*(?:[:\-–—]|\()\s*(GHS|GH₵|₵|NGN|₦|KES|ZAR|USD|\$)\s*(\d+(?:[.,]\d{1,2})?)\s*\)?/i
+      ) ||
+      line.match(
+        /^([A-Za-z0-9][A-Za-z0-9\s&/+'-]{1,60}?)\s*(?:[:\-–—]|\()\s*(\d+(?:[.,]\d{1,2})?)\s*(cedis?|ghs|ngn|naira|kes|usd|dollars?)\s*\)?/i
+      );
+    if (!m) continue;
+
+    const itemName = cleanText(m[1], 120);
+    let rawCur = defaultCurrency;
+    let rawAmount = '';
+    if (/^\d/.test(m[2])) {
+      rawAmount = m[2];
+      rawCur = m[3];
+    } else {
+      rawCur = m[2];
+      rawAmount = m[3];
+    }
+
+    const amountFloat = Number.parseFloat(String(rawAmount).replace(',', ''));
+    if (!itemName || !Number.isFinite(amountFloat) || amountFloat <= 0) continue;
+
+    const upperCur = String(rawCur || defaultCurrency).toUpperCase();
+    const currency =
+      upperCur.includes('GH') || upperCur.includes('₵') || upperCur.includes('CEDI')
+        ? 'GHS'
+        : upperCur.includes('NGN') || upperCur.includes('₦') || upperCur.includes('NAIRA')
+          ? 'NGN'
+          : upperCur.includes('KES')
+            ? 'KES'
+            : upperCur.includes('ZAR')
+              ? 'ZAR'
+              : upperCur.includes('$') || upperCur.includes('USD') || upperCur.includes('DOLLAR')
+                ? 'USD'
+                : defaultCurrency;
+
+    const sku = slugifyTenantId(itemName);
+    if (!sku || seen.has(sku)) continue;
+    seen.add(sku);
+    items.push({
+      sku,
+      name: itemName,
+      category: 'Menu / Services',
+      price_minor: Math.round(amountFloat * 100),
+      currency
+    });
+    if (items.length >= 20) break;
+  }
+
+  return items;
+}
+
+function buildFallbackBotSetup({ name, owner_name, brief, purpose_screening_enabled = false, currency = 'GHS' }) {
   const businessName = cleanText(name, 120) || 'Our Business';
   const ownerName = cleanText(owner_name, 100) || 'the owner';
-  const cleanBrief = cleanText(brief, 2000);
+  const cleanBrief = cleanText(brief, 10000);
   const shortRole = cleanBrief
     ? cleanText(cleanBrief.split(/[.!?\n]/)[0], 180)
     : `${businessName} customer support and enquiry assistant`;
 
-  const welcomeMessage = purpose_screening_enabled
-    ? `Hello! 👋 Welcome to *${businessName}*!\n\nI'm ${businessName}'s AI-powered virtual assistant. Are you messaging for *business purposes*, or is it for *something else*?\n\nIf it's for something else, just let me know and ${ownerName} will reach out to you shortly.`
-    : `Hello! 👋 Welcome to *${businessName}*! I'm your AI virtual assistant. I can share details about what we offer, answer your questions, and connect you with ${ownerName} whenever you're ready. How can I help you today?`;
+  const explicitWelcome = extractExplicitWelcomeFromBrief(cleanBrief);
+  const welcomeMessage =
+    explicitWelcome ||
+    (purpose_screening_enabled
+      ? `Hello! 👋 Welcome to *${businessName}*!\n\nI'm ${businessName}'s AI-powered virtual assistant. Are you messaging for *business purposes*, or is it for *something else*?\n\nIf it's for something else, just let me know and ${ownerName} will reach out to you shortly.`
+      : `Hello! 👋 Welcome to *${businessName}*! I'm your AI virtual assistant. I can share details about what we offer, answer your questions, and connect you with ${ownerName} whenever you're ready. How can I help you today?`);
+
+  const products = extractPricedProductsFromBrief(cleanBrief, currency);
 
   const systemInstructions = [
     `1. Greeting & Tone: Be warm, helpful, clear, and concise while representing ${businessName}.`,
@@ -79,7 +164,8 @@ function buildFallbackBotSetup({ name, owner_name, brief, purpose_screening_enab
     bot_role: shortRole,
     welcome_message: welcomeMessage,
     system_instructions: systemInstructions,
-    knowledge_items: knowledgeItems
+    knowledge_items: knowledgeItems,
+    products
   };
 }
 
@@ -111,11 +197,39 @@ function normalizeGeneratedSetup(raw, input) {
     });
   }
 
+  const normalizedProducts = [];
+  const seenProd = new Set();
+  if (Array.isArray(raw?.products)) {
+    for (const p of raw.products.slice(0, 20)) {
+      const pName = cleanText(p?.name, 120);
+      const priceMajor = Number.parseFloat(p?.price);
+      const priceMinor =
+        p?.price_minor !== undefined && p?.price_minor !== null
+          ? Number.parseInt(p.price_minor, 10)
+          : Number.isFinite(priceMajor)
+            ? Math.round(priceMajor * 100)
+            : NaN;
+      if (!pName || !Number.isFinite(priceMinor) || priceMinor <= 0) continue;
+      const sku = slugifyTenantId(p?.sku || pName);
+      if (!sku || seenProd.has(sku)) continue;
+      seenProd.add(sku);
+      normalizedProducts.push({
+        sku,
+        name: pName,
+        category: cleanText(p?.category, 60) || 'Menu / Services',
+        description: cleanText(p?.description, 300) || null,
+        price_minor: priceMinor,
+        currency: cleanText(p?.currency, 5).toUpperCase() || input.currency || 'GHS'
+      });
+    }
+  }
+
   return {
     bot_role: botRole,
     welcome_message: welcomeMessage,
     system_instructions: systemInstructions,
-    knowledge_items: normalizedItems.length >= 2 ? normalizedItems : fallback.knowledge_items
+    knowledge_items: normalizedItems.length >= 2 ? normalizedItems : fallback.knowledge_items,
+    products: normalizedProducts.length > 0 ? normalizedProducts : fallback.products
   };
 }
 
@@ -125,7 +239,8 @@ Given minimal details about a client's business, generate their complete bot con
 
 RULES:
 - Never invent specific prices, phone numbers, addresses, or opening hours that are NOT in the user's description.
-- If the user's description DOES include prices, services, location, or hours, extract them accurately into structured knowledge_items so the bot can quote them accurately.
+- If the user's description DOES include prices, services, location, or hours, extract them accurately into structured knowledge_items AND extract any specific priced items/products/menu items into "products" (empty array if no explicit prices were given).
+- If the user explicitly wrote a welcome message or greeting in their description, use that exact greeting (cleaned up lightly if needed) for "welcome_message".
 - If no prices are provided, create a clear pricing policy telling the bot not to invent prices and to gather details for the owner to quote.
 - Keep welcome_message friendly, concise, and natural for WhatsApp (2-4 lines).
 - If purpose_screening_enabled is true, welcome_message MUST ask whether the contact is reaching out for business purposes or something else.
@@ -145,6 +260,16 @@ Return ONLY valid JSON matching this exact schema:
       "title": "Short title",
       "content": "Grounded factual content the bot is allowed to share"
     }
+  ],
+  "products": [
+    {
+      "sku": "url-friendly-sku",
+      "name": "Item Name",
+      "category": "Category",
+      "price": 60.00,
+      "currency": "GHS",
+      "description": "Short optional description"
+    }
   ]
 }`;
 
@@ -152,7 +277,7 @@ Return ONLY valid JSON matching this exact schema:
     `Business Name: ${cleanText(name, 120)}`,
     `Owner / Human Contact Name: ${cleanText(owner_name, 100) || 'Business Owner'}`,
     `Personal vs. Business Screening Enabled: ${purpose_screening_enabled ? 'YES' : 'NO'}`,
-    `Short Business Description:\n${cleanText(brief, 2000) || 'General business customer support and enquiry handling.'}`
+    `Full Plain-English Business Info & Instructions:\n${cleanText(brief, 10000) || 'General business customer support and enquiry handling.'}`
   ].join('\n');
 
   return { systemPrompt, userPrompt };
@@ -228,7 +353,7 @@ async function callOpenAISetup({ systemPrompt, userPrompt, env, httpClient }) {
  * and structured Knowledge Base items from just a brief 1-3 sentence business description.
  */
 async function generateBotSetup(
-  { name, owner_name = 'Business Owner', brief = '', purpose_screening_enabled = false },
+  { name, owner_name = 'Business Owner', brief = '', purpose_screening_enabled = false, currency = 'GHS' },
   { httpClient = axios } = {}
 ) {
   const cleanName = cleanText(name, 120);
@@ -239,8 +364,9 @@ async function generateBotSetup(
   const input = {
     name: cleanName,
     owner_name: cleanText(owner_name, 100) || 'Business Owner',
-    brief: cleanText(brief, 2000),
-    purpose_screening_enabled: Boolean(purpose_screening_enabled)
+    brief: cleanText(brief, 10000),
+    purpose_screening_enabled: Boolean(purpose_screening_enabled),
+    currency: cleanText(currency, 5).toUpperCase() || 'GHS'
   };
 
   const env = getEnv();

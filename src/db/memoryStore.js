@@ -76,6 +76,7 @@ class MemoryStore {
       notification_email: null,
       welcome_message: null,
       system_instructions: null,
+      brain_text: null,
       purpose_screening_enabled: true,
       automation_paused: false,
       whatsapp_provider: 'inherit',
@@ -161,6 +162,7 @@ class MemoryStore {
     notification_email = null,
     welcome_message = null,
     system_instructions = null,
+    brain_text = null,
     purpose_screening_enabled = false,
     whatsapp_provider = 'inherit',
     meta_phone_number_id = null,
@@ -212,6 +214,7 @@ class MemoryStore {
       notification_email: cleanText(notification_email, 254) || null,
       welcome_message: cleanText(welcome_message, 2000) || null,
       system_instructions: cleanText(system_instructions, 4000) || null,
+      brain_text: cleanText(brain_text, 12000) || null,
       purpose_screening_enabled: Boolean(purpose_screening_enabled),
       automation_paused: false,
       whatsapp_provider: normalizeWhatsappProvider(whatsapp_provider, 'inherit'),
@@ -267,6 +270,9 @@ class MemoryStore {
     if (patch.welcome_message !== undefined) tenant.welcome_message = cleanText(patch.welcome_message, 2000) || null;
     if (patch.system_instructions !== undefined) {
       tenant.system_instructions = cleanText(patch.system_instructions, 4000) || null;
+    }
+    if (patch.brain_text !== undefined) {
+      tenant.brain_text = cleanText(patch.brain_text, 12000) || null;
     }
     if (patch.purpose_screening_enabled !== undefined) {
       tenant.purpose_screening_enabled = Boolean(patch.purpose_screening_enabled);

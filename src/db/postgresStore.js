@@ -102,6 +102,7 @@ class PostgresStore {
     notification_email = null,
     welcome_message = null,
     system_instructions = null,
+    brain_text = null,
     purpose_screening_enabled = false,
     whatsapp_provider = 'inherit',
     meta_phone_number_id = null,
@@ -133,7 +134,7 @@ class PostgresStore {
       `INSERT INTO tenants (
          id, name, owner_name, bot_role, pairing_phone, handover_phone,
          notification_webhook_url, notification_email, welcome_message,
-         system_instructions, purpose_screening_enabled,
+         system_instructions, brain_text, purpose_screening_enabled,
          whatsapp_provider, meta_phone_number_id, meta_waba_id, meta_access_token,
          commerce_enabled, currency, delivery_fee_minor, payment_provider,
          paystack_secret_key, paystack_public_key, payment_link_enabled,
@@ -141,9 +142,9 @@ class PostgresStore {
          admin_api_key, is_active, updated_at
        )
        VALUES (
-         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
-         $12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,
-         $25,$26,NOW()
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
+         $13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
+         $26,$27,NOW()
        )
        RETURNING *`,
       [
@@ -157,6 +158,7 @@ class PostgresStore {
         cleanText(notification_email, 254) || null,
         cleanText(welcome_message, 2000) || null,
         cleanText(system_instructions, 4000) || null,
+        cleanText(brain_text, 12000) || null,
         Boolean(purpose_screening_enabled),
         normalizeWhatsappProvider(whatsapp_provider, 'inherit'),
         cleanText(meta_phone_number_id, 120) || null,
@@ -209,6 +211,7 @@ class PostgresStore {
       notification_email: (v) => cleanText(v, 254) || null,
       welcome_message: (v) => cleanText(v, 2000) || null,
       system_instructions: (v) => cleanText(v, 4000) || null,
+      brain_text: (v) => cleanText(v, 12000) || null,
       purpose_screening_enabled: (v) => Boolean(v),
       automation_paused: (v) => Boolean(v),
       whatsapp_provider: (v) => normalizeWhatsappProvider(v, 'inherit'),

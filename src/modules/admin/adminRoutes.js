@@ -162,6 +162,7 @@ function createAdminRouter({
       let welcomeMessage = body.welcome_message;
       let systemInstructions = body.system_instructions;
       let knowledgeItems = Array.isArray(body.knowledge_items) ? body.knowledge_items : [];
+      let extractedProducts = [];
       let generatedWith = null;
 
       // Auto-generate complete bot logic & KB if a short brief is supplied without manual overrides
@@ -176,12 +177,14 @@ function createAdminRouter({
           name: body.name,
           owner_name: body.owner_name,
           brief: brief || botRole || '',
-          purpose_screening_enabled: Boolean(body.purpose_screening_enabled)
+          purpose_screening_enabled: Boolean(body.purpose_screening_enabled),
+          currency: body.currency || 'GHS'
         });
         botRole = botRole || gen.generated.bot_role;
         welcomeMessage = welcomeMessage || gen.generated.welcome_message;
         systemInstructions = gen.generated.system_instructions;
         knowledgeItems = gen.generated.knowledge_items;
+        extractedProducts = Array.isArray(gen.generated.products) ? gen.generated.products : [];
         generatedWith = gen.provider;
       }
 
@@ -196,6 +199,7 @@ function createAdminRouter({
         notification_email: body.notification_email,
         welcome_message: welcomeMessage,
         system_instructions: systemInstructions,
+        brain_text: body.brain_text || brief || null,
         purpose_screening_enabled: Boolean(body.purpose_screening_enabled),
         whatsapp_provider: body.whatsapp_provider || 'inherit',
         meta_phone_number_id: body.meta_phone_number_id || null,
@@ -238,6 +242,26 @@ function createAdminRouter({
         }
       }
 
+      let productsSeeded = 0;
+      if (extractedProducts.length > 0 && typeof db.upsertProduct === 'function') {
+        for (let i = 0; i < extractedProducts.length; i += 1) {
+          const p = extractedProducts[i];
+          if (!p?.name || !Number.isFinite(p?.price_minor) || p.price_minor <= 0) continue;
+          await db.upsertProduct({
+            tenantId: tenant.id,
+            sku: p.sku,
+            name: p.name,
+            category: p.category || 'Menu / Services',
+            description: p.description || null,
+            price_minor: p.price_minor,
+            currency: p.currency || tenant.currency || 'GHS',
+            is_active: true,
+            sort_order: (i + 1) * 10
+          });
+          productsSeeded += 1;
+        }
+      }
+
       if (whatsappManager && tenant.is_active) {
         await whatsappManager.startTenant(tenant);
       }
@@ -248,6 +272,7 @@ function createAdminRouter({
           whatsapp: getStatusForTenant(tenant.id)
         },
         knowledgeItemsSeeded: seededCount,
+        productsSeeded,
         generatedWith
       });
     } catch (err) {
@@ -337,6 +362,7 @@ function createAdminRouter({
         notification_email: body.notification_email,
         welcome_message: body.welcome_message,
         system_instructions: body.system_instructions,
+        brain_text: body.brain_text,
         purpose_screening_enabled: body.purpose_screening_enabled,
         whatsapp_provider: body.whatsapp_provider,
         meta_phone_number_id: body.meta_phone_number_id,
@@ -384,6 +410,99 @@ function createAdminRouter({
       if (/already assigned/i.test(err.message)) {
         return res.status(400).json({ error: err.message });
       }
+      next(err);
+    }
+  });
+
+  // One-Box Bot Trainer: takes a single plain-English box of everything about this bot and
+  // automatically builds its Welcome Message, AI Instructions, Knowledge Base, and Priced Products.
+  router.post('/train-bot', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const existing = await db.getTenantById(tenantId);
+      if (!existing) return res.status(404).json({ error: 'Bot not found' });
+
+      const body = req.body || {};
+      const brainText = cleanText(body.brain_text ?? body.brief ?? '', 12000);
+      if (!brainText) {
+        return res.status(400).json({ error: 'Please type information about your business in the box first.' });
+      }
+
+      const nextName = cleanText(body.name, 120) || existing.name;
+      const nextOwner = cleanText(body.owner_name, 100) || existing.owner_name;
+      const nextScreening =
+        body.purpose_screening_enabled !== undefined
+          ? Boolean(body.purpose_screening_enabled)
+          : Boolean(existing.purpose_screening_enabled);
+
+      const gen = await generateBotSetup({
+        name: nextName,
+        owner_name: nextOwner,
+        brief: brainText,
+        purpose_screening_enabled: nextScreening,
+        currency: existing.currency || 'GHS'
+      });
+
+      const updated = await db.updateTenant(tenantId, {
+        name: nextName,
+        owner_name: nextOwner,
+        bot_role: gen.generated.bot_role,
+        welcome_message: gen.generated.welcome_message,
+        system_instructions: gen.generated.system_instructions,
+        brain_text: brainText,
+        purpose_screening_enabled: nextScreening
+      });
+
+      const validCategories = new Set(['service', 'pricing', 'faq', 'policy', 'business_info']);
+      let knowledgeItemsUpdated = 0;
+      for (let i = 0; i < (gen.generated.knowledge_items || []).length; i += 1) {
+        const item = gen.generated.knowledge_items[i];
+        if (!cleanText(item?.title) || !cleanText(item?.content)) continue;
+        await db.upsertKnowledgeItem({
+          tenantId,
+          slug: item.slug || `item-${i + 1}`,
+          category: validCategories.has(item.category) ? item.category : 'service',
+          title: item.title,
+          content: item.content,
+          is_active: true,
+          sort_order: (i + 1) * 10
+        });
+        knowledgeItemsUpdated += 1;
+      }
+
+      let productsExtracted = 0;
+      if (Array.isArray(gen.generated.products) && typeof db.upsertProduct === 'function') {
+        for (let i = 0; i < gen.generated.products.length; i += 1) {
+          const p = gen.generated.products[i];
+          if (!p?.name || !Number.isFinite(p?.price_minor) || p.price_minor <= 0) continue;
+          await db.upsertProduct({
+            tenantId,
+            sku: p.sku,
+            name: p.name,
+            category: p.category || 'Menu / Services',
+            description: p.description || null,
+            price_minor: p.price_minor,
+            currency: p.currency || existing.currency || 'GHS',
+            is_active: true,
+            sort_order: (i + 1) * 10
+          });
+          productsExtracted += 1;
+        }
+      }
+
+      res.json({
+        tenant: {
+          ...sanitizeTenantForResponse(updated, { includeKey: req.adminAuth?.role === 'master' }),
+          whatsapp: getStatusForTenant(tenantId)
+        },
+        summary: {
+          provider: gen.provider,
+          welcome_message: updated.welcome_message,
+          knowledgeItemsUpdated,
+          productsExtracted
+        }
+      });
+    } catch (err) {
       next(err);
     }
   });
