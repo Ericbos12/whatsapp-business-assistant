@@ -19,30 +19,50 @@ async function generateWithOpenAI({ systemPrompt, historyMessages, userMessage, 
 
   messages.push({ role: 'user', content: userMessage });
 
-  const res = await httpClient.post(
-    `${env.openaiBaseUrl}/chat/completions`,
-    {
-      model: env.openaiModel,
-      temperature: 0.4,
-      max_tokens: 1500,
-      response_format: { type: 'json_object' },
-      messages
-    },
-    {
-      headers: {
-        Authorization: `Bearer ${env.openaiApiKey}`,
-        'Content-Type': 'application/json'
-      },
-      timeout: env.aiTimeoutMs
+  const isOpenRouter = /openrouter\.ai/i.test(env.openaiBaseUrl);
+  const headers = {
+    Authorization: `Bearer ${env.openaiApiKey}`,
+    'Content-Type': 'application/json',
+    ...(isOpenRouter
+      ? {
+          'HTTP-Referer': env.publicBaseUrl || 'https://whatsapp-business-assistant.local',
+          'X-Title': 'WhatsApp Business Assistant'
+        }
+      : {})
+  };
+
+  const basePayload = {
+    model: env.openaiModel,
+    temperature: 0.4,
+    max_tokens: 1500,
+    messages
+  };
+
+  let res;
+  try {
+    res = await httpClient.post(
+      `${env.openaiBaseUrl}/chat/completions`,
+      isOpenRouter ? basePayload : { ...basePayload, response_format: { type: 'json_object' } },
+      { headers, timeout: env.aiTimeoutMs }
+    );
+  } catch (err) {
+    const status = err.response?.status;
+    if (!isOpenRouter && (status === 400 || status === 422)) {
+      res = await httpClient.post(`${env.openaiBaseUrl}/chat/completions`, basePayload, {
+        headers,
+        timeout: env.aiTimeoutMs
+      });
+    } else {
+      throw err;
     }
-  );
+  }
 
   const rawText = res.data?.choices?.[0]?.message?.content || '';
   const parsed = safeJsonParse(rawText);
   if (!parsed || typeof parsed.reply !== 'string') {
     throw new Error('OpenAI returned invalid JSON payload');
   }
-  return { ...parsed, provider: 'openai' };
+  return { ...parsed, provider: isOpenRouter ? `openrouter:${env.openaiModel}` : 'openai' };
 }
 
 module.exports = { generateWithOpenAI };

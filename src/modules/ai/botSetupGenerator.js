@@ -368,32 +368,51 @@ async function callGeminiSetup({ systemPrompt, userPrompt, env, httpClient }) {
 }
 
 async function callOpenAISetup({ systemPrompt, userPrompt, env, httpClient }) {
-  const res = await httpClient.post(
-    `${env.openaiBaseUrl}/chat/completions`,
-    {
-      model: env.openaiModel,
-      temperature: 0.4,
-      max_tokens: 2500,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt }
-      ]
-    },
-    {
-      headers: {
-        Authorization: `Bearer ${env.openaiApiKey}`,
-        'Content-Type': 'application/json'
-      },
-      timeout: env.aiTimeoutMs
+  const isOpenRouter = /openrouter\.ai/i.test(env.openaiBaseUrl);
+  const headers = {
+    Authorization: `Bearer ${env.openaiApiKey}`,
+    'Content-Type': 'application/json',
+    ...(isOpenRouter
+      ? {
+          'HTTP-Referer': env.publicBaseUrl || 'https://whatsapp-business-assistant.local',
+          'X-Title': 'WhatsApp Business Assistant'
+        }
+      : {})
+  };
+  const basePayload = {
+    model: env.openaiModel,
+    temperature: 0.4,
+    max_tokens: 2500,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt }
+    ]
+  };
+
+  let res;
+  try {
+    res = await httpClient.post(
+      `${env.openaiBaseUrl}/chat/completions`,
+      isOpenRouter ? basePayload : { ...basePayload, response_format: { type: 'json_object' } },
+      { headers, timeout: env.aiTimeoutMs }
+    );
+  } catch (err) {
+    const status = err.response?.status;
+    if (!isOpenRouter && (status === 400 || status === 422)) {
+      res = await httpClient.post(`${env.openaiBaseUrl}/chat/completions`, basePayload, {
+        headers,
+        timeout: env.aiTimeoutMs
+      });
+    } else {
+      throw err;
     }
-  );
+  }
   const raw = res.data?.choices?.[0]?.message?.content || '';
   const parsed = safeJsonParse(stripCodeFences(raw));
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('OpenAI returned invalid setup JSON');
   }
-  return { parsed, provider: 'openai' };
+  return { parsed, provider: isOpenRouter ? `openrouter:${env.openaiModel}` : 'openai' };
 }
 
 /**
