@@ -5,9 +5,10 @@ const { logger } = require('../../utils/logger');
 
 const DEFAULT_FALLBACK_MODELS = [
   'gemini-flash-lite-latest',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
-  'gemini-flash-latest'
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-flash-latest',
+  'gemini-2.0-flash'
 ];
 
 function stripCodeFences(text) {
@@ -72,13 +73,13 @@ async function generateWithGemini({ systemPrompt, historyMessages, userMessage, 
           contents,
           generationConfig: {
             temperature: 0.4,
-            maxOutputTokens: 700,
+            maxOutputTokens: 1500,
             responseMimeType: 'application/json'
           }
         },
         {
           headers: { 'Content-Type': 'application/json' },
-          timeout: Math.min(env.aiTimeoutMs, 15000)
+          timeout: Math.min(env.aiTimeoutMs, 20000)
         }
       );
 

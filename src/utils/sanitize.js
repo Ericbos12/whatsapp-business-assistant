@@ -37,10 +37,30 @@ function isValidEmail(email) {
 
 function safeJsonParse(str, fallback = null) {
   if (typeof str !== 'string') return fallback;
+  const trimmed = str.trim();
+  if (!trimmed) return fallback;
   try {
-    return JSON.parse(str);
+    return JSON.parse(trimmed);
   } catch {
-    return fallback;
+    // Attempt resilient extraction if the model wrapped JSON with stray text or code fences
+    const unfenced = trimmed
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    try {
+      return JSON.parse(unfenced);
+    } catch {
+      const start = unfenced.indexOf('{');
+      const end = unfenced.lastIndexOf('}');
+      if (start !== -1 && end > start) {
+        try {
+          return JSON.parse(unfenced.slice(start, end + 1));
+        } catch {
+          return fallback;
+        }
+      }
+      return fallback;
+    }
   }
 }
 

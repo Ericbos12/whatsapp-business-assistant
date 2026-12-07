@@ -7,6 +7,26 @@ const { normalizePhone, cleanText } = require('../../utils/sanitize');
 const { logger } = require('../../utils/logger');
 const { usePostgresAuthState } = require('./pgAuthState');
 
+function unwrapBaileysMessage(message) {
+  let inner = message;
+  for (let depth = 0; depth < 5 && inner && typeof inner === 'object'; depth += 1) {
+    if (inner.ephemeralMessage?.message) {
+      inner = inner.ephemeralMessage.message;
+    } else if (inner.viewOnceMessage?.message) {
+      inner = inner.viewOnceMessage.message;
+    } else if (inner.viewOnceMessageV2?.message) {
+      inner = inner.viewOnceMessageV2.message;
+    } else if (inner.viewOnceMessageV2Extension?.message) {
+      inner = inner.viewOnceMessageV2Extension.message;
+    } else if (inner.editedMessage?.message) {
+      inner = inner.editedMessage.message;
+    } else {
+      break;
+    }
+  }
+  return inner;
+}
+
 /**
  * Normalizes a Baileys incoming message object into the same structure used by MessageProcessor.
  * Returns null for group chats, status broadcasts, newsletters, or outbound self messages.
@@ -31,10 +51,17 @@ function parseBaileysMessage(msg) {
   const from = normalizePhone(phoneJid.split('@')[0]);
   if (!from) return null;
 
-  let inner = msg.message;
-  if (inner.ephemeralMessage?.message) {
-    inner = inner.ephemeralMessage.message;
-  }
+  const inner = unwrapBaileysMessage(msg.message);
+  if (!inner || typeof inner !== 'object') return null;
+
+  const contextInfo =
+    inner.extendedTextMessage?.contextInfo ||
+    inner.imageMessage?.contextInfo ||
+    inner.documentMessage?.contextInfo ||
+    inner.audioMessage?.contextInfo ||
+    inner.videoMessage?.contextInfo ||
+    null;
+  const isStatusReply = String(contextInfo?.remoteJid || '') === 'status@broadcast';
 
   const base = {
     waMessageId: msg.key.id || null,
@@ -45,6 +72,7 @@ function parseBaileysMessage(msg) {
     timestamp: msg.messageTimestamp ? String(msg.messageTimestamp) : null,
     type: 'unknown',
     text: '',
+    isStatusReply,
     interactiveId: null,
     media: null,
     sharedContacts: null,

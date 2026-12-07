@@ -344,3 +344,128 @@ test('Flyer DEMO mode fast-tracks DEMO past screening & unpauses chats while kee
     await ctx.close();
   }
 });
+
+test('One-Box custom AI demo prompt replaces stale KB, bypasses screening on "demo" status replies, and prioritizes brain_text', async () => {
+  const ctx = await startTestServer();
+  const masterHeaders = {
+    'X-Admin-Key': 'test_admin_key_123',
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    // 1. Create a client bot with screening enabled and an old stale knowledge item
+    const createRes = await fetch(`${ctx.baseUrl}/api/admin/tenants`, {
+      method: 'POST',
+      headers: masterHeaders,
+      body: JSON.stringify({
+        id: 'commerce-demo-bot',
+        name: 'Software Engineering & AI Solutionsx',
+        owner_name: 'Michael',
+        purpose_screening_enabled: true
+      })
+    });
+    assert.equal(createRes.status, 201);
+
+    await ctx.db.upsertKnowledgeItem({
+      tenantId: 'commerce-demo-bot',
+      slug: 'old-stale-entry',
+      category: 'service',
+      title: 'Old Stale Entry',
+      content: 'This stale entry must be cleaned up when retraining.',
+      is_active: true,
+      sort_order: 1
+    });
+
+    // 2. Train the bot via One-Box with a custom AI prompt (same style as user's screenshot)
+    const customPrompt = [
+      'You are an AI WhatsApp Sales & Commerce Assistant running an interactive live demo for potential business clients.',
+      '',
+      '### TRIGGER & INITIAL RESPONSE',
+      'When a user replies to a WhatsApp status with the word "demo" (case-insensitive, including variations like "Demo" or "DEMO"), immediately start the interactive shopping simulation.',
+      '',
+      'Your very first response MUST:',
+      '1. Welcome them warmly to the live WhatsApp commerce bot demo.',
+      '2. Briefly explain that they are about to experience how their own customers can browse, ask questions, and buy directly inside WhatsApp.',
+      '3. Prompt them to choose a sample store category to test, or jump straight into browsing a default demo store.'
+    ].join('\n');
+
+    const trainRes = await fetch(`${ctx.baseUrl}/api/admin/train-bot`, {
+      method: 'POST',
+      headers: { ...masterHeaders, 'X-Tenant-Id': 'commerce-demo-bot' },
+      body: JSON.stringify({
+        brain_text: customPrompt,
+        name: 'Software Engineering & AI Solutionsx',
+        owner_name: 'Michael',
+        purpose_screening_enabled: true
+      })
+    });
+    assert.equal(trainRes.status, 200);
+    const trained = await trainRes.json();
+    assert.equal(trained.tenant.brain_text, customPrompt);
+    assert.match(trained.tenant.system_instructions, /interactive shopping simulation/i);
+
+    // Verify stale KB item was removed
+    const kbItems = await ctx.db.listKnowledgeBase({ tenantId: 'commerce-demo-bot' });
+    assert.equal(kbItems.some((k) => k.slug === 'old-stale-entry'), false);
+
+    // 3. Intercept AI call to verify system prompt & status reply reach the AI directly
+    let capturedPrompt = '';
+    let capturedUserMsg = '';
+    const originalGenerate = ctx.services.aiService.generateResponse.bind(ctx.services.aiService);
+    ctx.services.aiService.generateResponse = async (params) => {
+      const { buildSystemPrompt } = require('../src/modules/ai/promptBuilder');
+      capturedPrompt = buildSystemPrompt(params);
+      capturedUserMsg = params.userMessage;
+      return {
+        reply: 'Welcome to the Live WhatsApp Commerce Demo! Pick a sample store: 1) Fashion 2) Food 3) Gadgets',
+        intent: 'whatsapp_chatbot',
+        customer_updates: {},
+        lead_updates: {},
+        order_action: null,
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: 'Started custom live commerce demo.',
+        provider: 'mock-ai'
+      };
+    };
+
+    const botClient = new MockWhatsAppClient();
+    ctx.services.whatsappManager.setClient('commerce-demo-bot', botClient);
+
+    // Send "Demo" as a WhatsApp Status reply -> must bypass screening and run the custom prompt!
+    const res1 = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'commerce-demo-bot',
+      waMessageId: 'custom-demo-1',
+      from: '233240999888',
+      waId: '233240999888',
+      senderName: 'Yaw',
+      type: 'text',
+      text: 'Demo',
+      isStatusReply: true
+    });
+
+    assert.equal(res1.demoStarted, true);
+    assert.equal(res1.purposeStatus, 'business');
+    assert.match(res1.replies[0], /Live WhatsApp Commerce Demo/);
+    assert.match(capturedPrompt, /OWNER'S DIRECT PROMPT, PERSONA & INSTRUCTIONS \(HIGHEST PRIORITY/);
+    assert.match(capturedPrompt, /interactive shopping simulation/);
+    assert.match(capturedUserMsg, /\[Customer replied to your WhatsApp Status\]: Demo/);
+
+    // 4. Restore real AI/fallback and verify fallback also responds to "demo" cleanly if LLM is offline
+    ctx.services.aiService.generateResponse = originalGenerate;
+    const resFallback = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'commerce-demo-bot',
+      waMessageId: 'custom-demo-2',
+      from: '233240999777',
+      waId: '233240999777',
+      senderName: 'Akosua',
+      type: 'text',
+      text: 'DEMO'
+    });
+    assert.equal(resFallback.demoStarted, true);
+    assert.match(resFallback.replies[0], /Live WhatsApp Commerce Bot Demo/i);
+  } finally {
+    await ctx.close();
+  }
+});

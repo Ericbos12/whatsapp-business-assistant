@@ -19,10 +19,14 @@ function isPureGreeting(text) {
 }
 
 function isDemoTrigger(text) {
-  const s = String(text || '').trim().toLowerCase();
+  const s = String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .trim();
   if (!s) return false;
   return (
-    /^(demo|bot demo|try demo|start demo|show demo|run demo|send demo|whatsapp bot demo|live demo)[!.?\s]*$/i.test(
+    /^(demo|bot demo|try demo|start demo|show demo|run demo|send demo|whatsapp bot demo|live demo|hi demo|hello demo)[!.?\s]*$/i.test(
       s
     ) ||
     /^(hi|hello|hey)?[\s,!.-]*(i want (a |the |to try (a |the )?)?demo|can i (see|try|get) (a |the )?demo|show me (a |the )?demo|demo please)[!.?\s]*$/i.test(
@@ -33,6 +37,17 @@ function isDemoTrigger(text) {
 
 function hasDemoMode(tenant) {
   return Boolean(tenant && /\[DEMO_MODE\]/i.test(String(tenant.system_instructions || '')));
+}
+
+function hasCustomBrainDemoPrompt(tenant) {
+  const brain = String(tenant?.brain_text || '').trim();
+  if (!brain) return false;
+  return (
+    /\bdemo\b/i.test(brain) &&
+    /(trigger|simulation|interactive|live\s+demo|sample\s+store|shopping\s+simulation|replies?\b.*\bdemo\b|word\s*["']?demo)/i.test(
+      brain
+    )
+  );
 }
 
 function buildInteractiveDemoMenu(tenant) {
@@ -86,7 +101,7 @@ function classifyPurposeReply(text, interactiveId = null) {
 
   // Business confirmation or direct business / IT enquiry with details included
   if (
-    /\b(business|web\s?sit|webiste|wbsite|website|chat\s?bot|whatsapp|bot|software|web app|mobile app|\bai\b|artificial intelligence|automation|it support|it solution|tech support|project|price|pricing|cost|how much|quote|quotation|service|developer|human|payment|portfolio|e-?commerce|online store|school|attendance|inventory|booking|domain|are you (a )?(human|bot|ai))\b/i.test(
+    /\b(business|demo|web\s?sit|webiste|wbsite|website|chat\s?bot|whatsapp|bot|software|web app|mobile app|\bai\b|artificial intelligence|automation|it support|it solution|tech support|project|price|pricing|cost|how much|quote|quotation|service|developer|human|payment|portfolio|e-?commerce|online store|school|attendance|inventory|booking|domain|are you (a )?(human|bot|ai))\b/i.test(
       lower
     )
   ) {
@@ -345,8 +360,10 @@ class MessageProcessor {
       return { duplicate: false, paused: true, conversationId: conversation.id, replies: [] };
     }
 
-    // 6b. Interactive Flyer DEMO fast-track (bypasses personal screening & unpauses existing chats)
-    if (hasDemoMode(tenant) && isDemoTrigger(effectiveText)) {
+    // 6b. Interactive DEMO fast-track (bypasses personal screening & unpauses existing chats)
+    const customBrainDemo = hasCustomBrainDemoPrompt(tenant);
+    let customDemoTriggered = false;
+    if (isDemoTrigger(effectiveText) && (hasDemoMode(tenant) || customBrainDemo)) {
       conversation =
         (await this.db.updateConversation(conversation.id, {
           automation_paused: false,
@@ -354,40 +371,48 @@ class MessageProcessor {
           handover_requested: false,
           welcome_sent_at: new Date().toISOString(),
           purpose_status: 'business',
-          summary: 'Contact triggered Interactive Live WhatsApp Bot Demo via flyer'
+          summary: customBrainDemo
+            ? 'Contact triggered custom Interactive Live Demo prompt'
+            : 'Contact triggered Interactive Live WhatsApp Bot Demo via flyer'
         })) || conversation;
 
       if (typeof this.db.resolveConversationHandoverEvents === 'function') {
         await this.db.resolveConversationHandoverEvents(conversation.id);
       }
 
-      await this.db.upsertLead(
-        conversation.id,
-        customer.id,
-        {
-          service_category: 'whatsapp_chatbot',
-          project_type: 'WhatsApp AI chatbot (Flyer Demo)',
-          status: 'discovering',
-          summary: 'Replied DEMO to WhatsApp Bot flyer'
-        },
-        tenant.id
-      );
+      if (customBrainDemo) {
+        // Let the AI execute the owner's exact custom demo prompt from brain_text right away
+        sendWelcome = false;
+        customDemoTriggered = true;
+      } else {
+        await this.db.upsertLead(
+          conversation.id,
+          customer.id,
+          {
+            service_category: 'whatsapp_chatbot',
+            project_type: 'WhatsApp AI chatbot (Flyer Demo)',
+            status: 'discovering',
+            summary: 'Replied DEMO to WhatsApp Bot flyer'
+          },
+          tenant.id
+        );
 
-      const demoOut = await this.dispatchOutbound({
-        tenantId: tenant.id,
-        to: customer.phone,
-        conversationId: conversation.id,
-        text: buildInteractiveDemoMenu(tenant),
-        interactiveMode: 'text'
-      });
+        const demoOut = await this.dispatchOutbound({
+          tenantId: tenant.id,
+          to: customer.phone,
+          conversationId: conversation.id,
+          text: buildInteractiveDemoMenu(tenant),
+          interactiveMode: 'text'
+        });
 
-      return {
-        duplicate: false,
-        demoStarted: true,
-        conversationId: conversation.id,
-        purposeStatus: 'business',
-        replies: [demoOut.saved.content]
-      };
+        return {
+          duplicate: false,
+          demoStarted: true,
+          conversationId: conversation.id,
+          purposeStatus: 'business',
+          replies: [demoOut.saved.content]
+        };
+      }
     }
 
     if (conversation.automation_paused) {
@@ -755,9 +780,13 @@ class MessageProcessor {
       // Exclude the just-saved inbound message from history so it isn't duplicated
       const historyWithoutLatest = recentMessages.slice(0, -1);
 
+      const aiUserMessage = incoming.isStatusReply
+        ? `[Customer replied to your WhatsApp Status]: ${effectiveText}`
+        : effectiveText;
+
       const aiResult = await this.aiService.generateResponse({
         tenant,
-        userMessage: effectiveText,
+        userMessage: aiUserMessage,
         historyMessages: historyWithoutLatest,
         customer,
         lead: existingLead,
@@ -897,6 +926,8 @@ class MessageProcessor {
       return {
         duplicate: false,
         conversationId: conversation.id,
+        demoStarted: customDemoTriggered || undefined,
+        purposeStatus: conversation.purpose_status || undefined,
         intent: aiResult.intent,
         provider: aiResult.provider,
         replies

@@ -60,6 +60,27 @@ test('parseBaileysMessage parses private chats and ignores groups, self, and sta
   });
   assert.equal(lidParsed.from, '233200572859');
   assert.equal(lidParsed.replyJid, '183975561699517@lid');
+
+  // WhatsApp Status reply with nested ephemeral wrapper is parsed and flagged as isStatusReply
+  const statusReply = parseBaileysMessage({
+    key: { remoteJid: '233241266117@s.whatsapp.net', fromMe: false, id: 'm-status-1' },
+    pushName: 'Michael',
+    message: {
+      ephemeralMessage: {
+        message: {
+          extendedTextMessage: {
+            text: 'Demo',
+            contextInfo: {
+              remoteJid: 'status@broadcast'
+            }
+          }
+        }
+      }
+    }
+  });
+  assert.equal(statusReply.from, '233241266117');
+  assert.equal(statusReply.text, 'Demo');
+  assert.equal(statusReply.isStatusReply, true);
 });
 
 test('BaileysWhatsAppClient integrates end-to-end with MessageProcessor and developer handover', async () => {

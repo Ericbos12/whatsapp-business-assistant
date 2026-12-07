@@ -324,7 +324,8 @@
     if (!t) return;
     els.activeWelcomePreview.textContent =
       t.welcome_message || 'Automatic default greeting (type "Welcome message: ..." in the box above to set your own).';
-    els.builtCountsLine.textContent = `Currently active: ${state.knowledgeCount} knowledge item(s) • ${state.productCount} priced item(s) • Bot ID: ${t.id}`;
+    const screeningLabel = t.purpose_screening_enabled ? 'Screening: ON' : 'Screening: OFF';
+    els.builtCountsLine.textContent = `Currently active: ${state.knowledgeCount} knowledge item(s) • ${state.productCount} priced item(s) • ${screeningLabel} • Bot ID: ${t.id}`;
   }
 
   async function loadSession() {
@@ -669,7 +670,8 @@
       });
       const s = res.summary || {};
       const prodNote = s.productsExtracted ? ` and ${s.productsExtracted} priced item(s)` : '';
-      showBanner(`✅ Bot updated! Welcome message, ${s.knowledgeItemsUpdated || 0} knowledge item(s)${prodNote} built automatically.`);
+      const providerNote = s.provider ? ` [${s.provider}]` : '';
+      showBanner(`✅ Bot trained${providerNote}! Welcome message, ${s.knowledgeItemsUpdated || 0} knowledge item(s)${prodNote} updated.`);
       await refreshAll();
     } catch (err) {
       showBanner(err.message, true);

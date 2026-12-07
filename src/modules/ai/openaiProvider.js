@@ -24,7 +24,7 @@ async function generateWithOpenAI({ systemPrompt, historyMessages, userMessage, 
     {
       model: env.openaiModel,
       temperature: 0.4,
-      max_tokens: 700,
+      max_tokens: 1500,
       response_format: { type: 'json_object' },
       messages
     },

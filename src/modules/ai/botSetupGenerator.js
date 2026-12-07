@@ -6,10 +6,25 @@ const { logger } = require('../../utils/logger');
 const VALID_CATEGORIES = new Set(['service', 'pricing', 'faq', 'policy', 'business_info']);
 const GEMINI_MODELS = [
   'gemini-flash-lite-latest',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
-  'gemini-flash-latest'
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-flash-latest',
+  'gemini-2.0-flash'
 ];
+
+function isDirectAiPrompt(text = '') {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return (
+    /^\s*you\s+are\s+(an?\s+)?(ai|whatsapp|virtual|sales|commerce|customer|helpful)/i.test(s) ||
+    /(?:^|\n)\s*#{1,4}\s*(trigger|role|persona|instructions|rules|initial response|behavior|workflow|flow)/i.test(
+      s
+    ) ||
+    /\b(your (very )?first response must|when a user (replies|sends|messages|types)|act as an? ai|system prompt)\b/i.test(
+      s
+    )
+  );
+}
 
 function stripCodeFences(text) {
   return String(text || '')
@@ -102,7 +117,8 @@ function extractPricedProductsFromBrief(brief = '', defaultCurrency = 'GHS') {
 function buildFallbackBotSetup({ name, owner_name, brief, purpose_screening_enabled = false, currency = 'GHS' }) {
   const businessName = cleanText(name, 120) || 'Our Business';
   const ownerName = cleanText(owner_name, 100) || 'the owner';
-  const cleanBrief = cleanText(brief, 10000);
+  const cleanBrief = cleanText(brief, 24000);
+  const directPrompt = isDirectAiPrompt(cleanBrief);
   const shortRole = cleanBrief
     ? cleanText(cleanBrief.split(/[.!?\n]/)[0], 180)
     : `${businessName} customer support and enquiry assistant`;
@@ -116,49 +132,70 @@ function buildFallbackBotSetup({ name, owner_name, brief, purpose_screening_enab
 
   const products = extractPricedProductsFromBrief(cleanBrief, currency);
 
-  const systemInstructions = [
-    `1. Greeting & Tone: Be warm, helpful, clear, and concise while representing ${businessName}.`,
-    `2. Enquiry & Lead Flow: Ask only 1-2 natural follow-up questions at a time to understand what the customer needs, their preferred timing/quantity, and contact name.`,
-    `3. Pricing & Accuracy: Only quote prices, hours, or offers that explicitly appear in the Approved Knowledge Base. For custom quotes or unlisted details, gather their requirements and offer to connect them with ${ownerName}.`,
-    `4. Handover: When the customer asks to book/pay, requests a custom quote, or asks for a human, summarize what they need and set "needs_handover": true so ${ownerName} is notified.`
-  ].join('\n');
+  const systemInstructions = directPrompt
+    ? cleanText(cleanBrief, 8000)
+    : [
+        `1. Greeting & Tone: Be warm, helpful, clear, and concise while representing ${businessName}.`,
+        `2. Enquiry & Lead Flow: Ask only 1-2 natural follow-up questions at a time to understand what the customer needs, their preferred timing/quantity, and contact name.`,
+        `3. Pricing & Accuracy: Only quote prices, hours, or offers that explicitly appear in the Approved Knowledge Base. For custom quotes or unlisted details, gather their requirements and offer to connect them with ${ownerName}.`,
+        `4. Handover: When the customer asks to book/pay, requests a custom quote, or asks for a human, summarize what they need and set "needs_handover": true so ${ownerName} is notified.`
+      ].join('\n');
 
-  const knowledgeItems = [
-    {
-      slug: 'business-overview',
-      category: 'business_info',
-      title: `${businessName} — Overview & Offerings`,
-      content:
-        cleanBrief ||
-        `${businessName} serves customers with quality products and services managed by ${ownerName}.`,
-      is_active: true,
-      sort_order: 10
-    },
-    {
-      slug: 'pricing-and-quotes',
-      category: 'pricing',
-      title: 'Pricing & Payment Policy',
-      content: `Only share prices explicitly listed in ${businessName}'s Knowledge Base. Never invent fees or payment accounts—for custom quotes or official payment instructions, gather the customer's details and connect them with ${ownerName}.`,
-      is_active: true,
-      sort_order: 20
-    },
-    {
-      slug: 'faq-how-to-start',
-      category: 'faq',
-      title: 'How to Book or Place an Enquiry',
-      content: `Customers can tell us what they need, their preferred date/time or quantity, and their name right here on WhatsApp. We summarize their request and connect them with ${ownerName} to confirm.`,
-      is_active: true,
-      sort_order: 30
-    },
-    {
-      slug: 'policy-ai-and-privacy',
-      category: 'policy',
-      title: 'Assistant Identity & Privacy',
-      content: `This is ${businessName}'s AI-powered virtual assistant supporting ${ownerName}. Customer details are kept strictly for assisting with their enquiry and can be deleted on request.`,
-      is_active: true,
-      sort_order: 40
-    }
-  ];
+  const knowledgeItems = directPrompt
+    ? [
+        {
+          slug: 'business-overview',
+          category: 'business_info',
+          title: `${businessName} — Custom Assistant Instructions & Guide`,
+          content: cleanText(cleanBrief, 3000),
+          is_active: true,
+          sort_order: 10
+        },
+        {
+          slug: 'policy-ai-and-privacy',
+          category: 'policy',
+          title: 'Assistant Identity & Handover',
+          content: `This is ${businessName}'s AI-powered virtual assistant supporting ${ownerName}. Follow the owner's custom instructions and connect the user with ${ownerName} whenever they request human assistance.`,
+          is_active: true,
+          sort_order: 20
+        }
+      ]
+    : [
+        {
+          slug: 'business-overview',
+          category: 'business_info',
+          title: `${businessName} — Overview & Offerings`,
+          content:
+            cleanBrief ||
+            `${businessName} serves customers with quality products and services managed by ${ownerName}.`,
+          is_active: true,
+          sort_order: 10
+        },
+        {
+          slug: 'pricing-and-quotes',
+          category: 'pricing',
+          title: 'Pricing & Payment Policy',
+          content: `Only share prices explicitly listed in ${businessName}'s Knowledge Base. Never invent fees or payment accounts—for custom quotes or official payment instructions, gather the customer's details and connect them with ${ownerName}.`,
+          is_active: true,
+          sort_order: 20
+        },
+        {
+          slug: 'faq-how-to-start',
+          category: 'faq',
+          title: 'How to Book or Place an Enquiry',
+          content: `Customers can tell us what they need, their preferred date/time or quantity, and their name right here on WhatsApp. We summarize their request and connect them with ${ownerName} to confirm.`,
+          is_active: true,
+          sort_order: 30
+        },
+        {
+          slug: 'policy-ai-and-privacy',
+          category: 'policy',
+          title: 'Assistant Identity & Privacy',
+          content: `This is ${businessName}'s AI-powered virtual assistant supporting ${ownerName}. Customer details are kept strictly for assisting with their enquiry and can be deleted on request.`,
+          is_active: true,
+          sort_order: 40
+        }
+      ];
 
   return {
     bot_role: shortRole,
@@ -173,7 +210,7 @@ function normalizeGeneratedSetup(raw, input) {
   const fallback = buildFallbackBotSetup(input);
   const botRole = cleanText(raw?.bot_role, 240) || fallback.bot_role;
   const welcomeMessage = cleanText(raw?.welcome_message, 1500) || fallback.welcome_message;
-  const systemInstructions = cleanText(raw?.system_instructions, 3500) || fallback.system_instructions;
+  const systemInstructions = cleanText(raw?.system_instructions, 8000) || fallback.system_instructions;
 
   const seenSlugs = new Set();
   const normalizedItems = [];
@@ -246,6 +283,7 @@ RULES:
 - If purpose_screening_enabled is true, welcome_message MUST ask whether the contact is reaching out for business purposes or something else.
 - If purpose_screening_enabled is false, welcome_message should warmly welcome customers straight into helping them with the business.
 - Make system_instructions actionable: specify tone, 1-2 step discovery/booking/order questions appropriate for this specific industry, pricing/payment guardrails, and when to trigger human handover to the owner.
+- IMPORTANT: If the user pasted an explicit AI prompt, persona, trigger word (like "demo"), or interactive simulation flow, PRESERVE those exact trigger words, rules, persona, and simulation steps faithfully inside system_instructions and knowledge_items—do NOT replace them with generic restrictions that block their requested simulation or demo flow.
 - Generate 3 to 6 clean, non-redundant knowledge_items with categories chosen ONLY from: "business_info", "service", "pricing", "faq", "policy".
 
 Return ONLY valid JSON matching this exact schema:
@@ -277,7 +315,7 @@ Return ONLY valid JSON matching this exact schema:
     `Business Name: ${cleanText(name, 120)}`,
     `Owner / Human Contact Name: ${cleanText(owner_name, 100) || 'Business Owner'}`,
     `Personal vs. Business Screening Enabled: ${purpose_screening_enabled ? 'YES' : 'NO'}`,
-    `Full Plain-English Business Info & Instructions:\n${cleanText(brief, 10000) || 'General business customer support and enquiry handling.'}`
+    `Full Plain-English Business Info & Instructions:\n${cleanText(brief, 24000) || 'General business customer support and enquiry handling.'}`
   ].join('\n');
 
   return { systemPrompt, userPrompt };
@@ -296,7 +334,7 @@ async function callGeminiSetup({ systemPrompt, userPrompt, env, httpClient }) {
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: {
             temperature: 0.4,
-            maxOutputTokens: 1400,
+            maxOutputTokens: 2500,
             responseMimeType: 'application/json'
           }
         },
@@ -325,7 +363,7 @@ async function callOpenAISetup({ systemPrompt, userPrompt, env, httpClient }) {
     {
       model: env.openaiModel,
       temperature: 0.4,
-      max_tokens: 1400,
+      max_tokens: 2500,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
@@ -364,7 +402,7 @@ async function generateBotSetup(
   const input = {
     name: cleanName,
     owner_name: cleanText(owner_name, 100) || 'Business Owner',
-    brief: cleanText(brief, 10000),
+    brief: cleanText(brief, 24000),
     purpose_screening_enabled: Boolean(purpose_screening_enabled),
     currency: cleanText(currency, 5).toUpperCase() || 'GHS'
   };
@@ -405,5 +443,6 @@ async function generateBotSetup(
 module.exports = {
   generateBotSetup,
   buildFallbackBotSetup,
-  normalizeGeneratedSetup
+  normalizeGeneratedSetup,
+  isDirectAiPrompt
 };

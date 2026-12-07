@@ -246,12 +246,38 @@ function generateClientTenantFallback({ tenant, userMessage, historyMessages = [
   const ownerName = tenant.owner_name || 'our team';
   const activeKb = (knowledgeBase || []).filter((k) => k.is_active !== false);
   const { customerUpdates } = extractInlineDetails(text, lead || {});
-  const isDemoEnabled = /\[DEMO_MODE\]/i.test(String(tenant.system_instructions || ''));
+  const brainStr = String(tenant.brain_text || '');
+  const isDemoEnabled =
+    /\[DEMO_MODE\]/i.test(String(tenant.system_instructions || '')) ||
+    (/\bdemo\b/i.test(brainStr) &&
+      /(trigger|simulation|interactive|live\s+demo|sample\s+store|shopping\s+simulation)/i.test(brainStr));
   const lastOut =
     [...(historyMessages || [])].reverse().find((m) => m.direction === 'outbound')?.content || '';
 
   // 0. Interactive Live Demo mode (when enabled on this tenant)
   if (isDemoEnabled) {
+    const cleanForDemo = lower.replace(/^\[customer replied to your whatsapp status\]:\s*/i, '').trim();
+    if (/^(demo|bot demo|try demo|start demo|show demo|live demo|hi demo)[!.?\s]*$/i.test(cleanForDemo)) {
+      return {
+        reply:
+          `🚀 *Welcome to the Live WhatsApp Commerce Bot Demo!*\n\n` +
+          `Experience how your own customers can browse products, ask questions, and order right inside WhatsApp—automatically 24/7.\n\n` +
+          `*Pick a live business demo to try right now* (reply 1, 2, 3, or 4):\n` +
+          `1️⃣ *Online Shop / Boutique* — browse items & place a sample order\n` +
+          `2️⃣ *Clinic / Salon Booking* — check services & book an appointment\n` +
+          `3️⃣ *Restaurant / Food Delivery* — view menu & order food\n` +
+          `4️⃣ *Test It For YOUR Business* — tell me what you sell and watch me act as YOUR bot!\n\n` +
+          `💡 Anytime you want a bot like this for your business, reply *"I want one"* or *"Talk to ${ownerName}"*.`,
+        intent: 'whatsapp_chatbot',
+        customer_updates: customerUpdates,
+        lead_updates: { service_category: 'whatsapp_chatbot', purpose: 'Started Live WhatsApp Bot Demo', status: 'discovering' },
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: 'Contact started the live WhatsApp commerce bot demo.',
+        provider: 'fallback'
+      };
+    }
     const justShowedDemoMenu = /Pick a live business demo to try right now/i.test(lastOut);
     if (justShowedDemoMenu) {
       if (text === '1' || /\b(shop|boutique|store|fashion|ecommerce|e-commerce)\b/i.test(lower)) {

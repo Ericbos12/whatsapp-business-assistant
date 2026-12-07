@@ -423,7 +423,7 @@ function createAdminRouter({
       if (!existing) return res.status(404).json({ error: 'Bot not found' });
 
       const body = req.body || {};
-      const brainText = cleanText(body.brain_text ?? body.brief ?? '', 12000);
+      const brainText = cleanText(body.brain_text ?? body.brief ?? '', 24000);
       if (!brainText) {
         return res.status(400).json({ error: 'Please type information about your business in the box first.' });
       }
@@ -454,13 +454,20 @@ function createAdminRouter({
       });
 
       const validCategories = new Set(['service', 'pricing', 'faq', 'policy', 'business_info']);
+      const existingItems =
+        typeof db.listKnowledgeBase === 'function'
+          ? await db.listKnowledgeBase({ tenantId, activeOnly: false })
+          : [];
+      const newSlugs = new Set();
       let knowledgeItemsUpdated = 0;
       for (let i = 0; i < (gen.generated.knowledge_items || []).length; i += 1) {
         const item = gen.generated.knowledge_items[i];
         if (!cleanText(item?.title) || !cleanText(item?.content)) continue;
+        const slug = item.slug || `item-${i + 1}`;
+        newSlugs.add(slug);
         await db.upsertKnowledgeItem({
           tenantId,
-          slug: item.slug || `item-${i + 1}`,
+          slug,
           category: validCategories.has(item.category) ? item.category : 'service',
           title: item.title,
           content: item.content,
@@ -468,6 +475,15 @@ function createAdminRouter({
           sort_order: (i + 1) * 10
         });
         knowledgeItemsUpdated += 1;
+      }
+
+      // Remove stale previous knowledge items so old training doesn't conflict with the new prompt
+      if (knowledgeItemsUpdated > 0 && typeof db.deleteKnowledgeItem === 'function') {
+        for (const oldItem of existingItems) {
+          if (oldItem?.slug && !newSlugs.has(oldItem.slug)) {
+            await db.deleteKnowledgeItem(oldItem.slug, tenantId);
+          }
+        }
       }
 
       let productsExtracted = 0;
