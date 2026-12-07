@@ -52,7 +52,7 @@ function getEnv() {
     openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
     openaiTranscriptionModel: process.env.OPENAI_TRANSCRIPTION_MODEL || 'whisper-1',
     geminiApiKey: String(process.env.GEMINI_API_KEY || '').trim(),
-    geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+    geminiModel: process.env.GEMINI_MODEL || 'gemini-3.6-flash',
 
     // Developer Handover & Notifications
     developerWhatsappNumber: String(process.env.DEVELOPER_WHATSAPP_NUMBER || '').replace(/\D/g, ''),

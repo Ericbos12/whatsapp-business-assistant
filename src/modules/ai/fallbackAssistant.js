@@ -239,7 +239,15 @@ function buildRequirementsSummary(lead, customer, knowledgeBase = []) {
   return parts.join('\n');
 }
 
-function generateClientTenantFallback({ tenant, userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
+function generateClientTenantFallback({
+  tenant,
+  userMessage,
+  historyMessages = [],
+  customer = {},
+  lead = null,
+  conversation = {},
+  knowledgeBase = []
+}) {
   const text = String(userMessage || '').trim();
   const lower = text.toLowerCase();
   const businessName = tenant.name || 'our business';
@@ -372,6 +380,41 @@ function generateClientTenantFallback({ tenant, userMessage, historyMessages = [
         provider: 'fallback'
       };
     }
+
+    const inActiveDemo =
+      historyMessages.length > 0 &&
+      /(demo|storefront|catalog|cart|checkout|boutique|menu|sample store)/i.test(
+        `${conversation?.summary || ''} ${lastOut}`
+      );
+    if (inActiveDemo) {
+      if (/\b(pic|pics|picture|pictures|photo|photos|image|images|see it|show me|look like)\b/i.test(lower)) {
+        return {
+          reply:
+            `📸 In a live production WhatsApp store, I can automatically send high-resolution product photos, size/color options, and instant payment links right here in chat!\n\n` +
+            `This interactive demo runs in fast text mode—would you like to *add that item to your sample cart*, ask about delivery, or reply *"I want one"* to build this for your own business?`,
+          intent: 'order',
+          customer_updates: customerUpdates,
+          lead_updates: {},
+          needs_handover: false,
+          handover_reason: null,
+          show_service_list: false,
+          conversation_summary: conversation?.summary || 'Contact asked to see a product picture during the live demo.',
+          provider: 'fallback'
+        };
+      }
+      return {
+        reply:
+          `Got it! 👍 We're right in the middle of your live demo—would you like to add an item to your sample cart, check delivery options, switch to another sample store, or reply *"I want one"* to get a WhatsApp bot like this for your business?`,
+        intent: 'order',
+        customer_updates: customerUpdates,
+        lead_updates: {},
+        needs_handover: false,
+        handover_reason: null,
+        show_service_list: false,
+        conversation_summary: conversation?.summary || 'Contact continuing interactive live demo.',
+        provider: 'fallback'
+      };
+    }
   }
 
   // 1. AI honesty check
@@ -490,10 +533,10 @@ function generateClientTenantFallback({ tenant, userMessage, historyMessages = [
   };
 }
 
-function generateFallbackResponse({ tenant = null, userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
+function generateFallbackResponse({ tenant = null, userMessage, historyMessages = [], customer = {}, lead = null, conversation = {}, knowledgeBase = [] }) {
   const hasCustomBrain = Boolean(tenant?.brain_text && String(tenant.brain_text).trim());
   if ((tenant && tenant.id && tenant.id !== 'default') || hasCustomBrain) {
-    return generateClientTenantFallback({ tenant, userMessage, historyMessages, customer, lead, knowledgeBase });
+    return generateClientTenantFallback({ tenant, userMessage, historyMessages, customer, lead, conversation, knowledgeBase });
   }
 
   let text = String(userMessage || '').trim();

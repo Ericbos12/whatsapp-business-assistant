@@ -489,6 +489,19 @@ test('One-Box custom AI demo prompt replaces stale KB, bypasses screening on "de
     });
     assert.equal(defaultDemoRes.demoStarted, true);
     assert.match(defaultDemoRes.replies[0], /Live WhatsApp Commerce Bot Demo/i);
+
+    // 6. Mid-demo photo request stays in character even if LLM is temporarily unavailable
+    const picRes = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'default-custom-demo-pic-1',
+      from: '233240999666',
+      waId: '233240999666',
+      senderName: 'Kofi',
+      type: 'text',
+      text: '2 can i see a picture'
+    });
+    assert.match(picRes.replies[0], /product photos|sample cart/i);
+    assert.doesNotMatch(picRes.replies[0], /Thanks for reaching out/i);
   } finally {
     await ctx.close();
   }
