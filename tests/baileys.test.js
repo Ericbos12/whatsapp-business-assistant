@@ -120,3 +120,70 @@ test('BaileysWhatsAppClient integrates end-to-end with MessageProcessor and deve
   assert.ok(devAlert, 'Expected handover alert delivered to developer via Baileys');
   assert.match(devAlert.text, /Nana/);
 });
+
+test('BaileysWhatsAppClient defaults pairing code expiry to 5 minutes, passes qrTimeout, and expires cleanly', async () => {
+  const prevTtl = process.env.PAIRING_CODE_TTL_MS;
+  delete process.env.PAIRING_CODE_TTL_MS;
+
+  try {
+    const client = new BaileysWhatsAppClient({ authDir: '.auth-test-ttl', pairingPhoneNumber: '' });
+    assert.equal(client.pairingCodeTtlMs, 5 * 60 * 1000);
+
+    // Verify connectSocket passes qrTimeout: 300000 to makeWASocket
+    let capturedSocketConfig = null;
+    client.loadAuthState = async () => ({
+      state: { creds: { registered: false } },
+      saveCreds: () => {}
+    });
+    client.baileys = {
+      makeWASocket: (cfg) => {
+        capturedSocketConfig = cfg;
+        return {
+          ev: { on: () => {} },
+          end: () => {},
+          requestPairingCode: async () => 'ABCD1234'
+        };
+      },
+      DisconnectReason: { loggedOut: 401 },
+      fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 1] }),
+      Browsers: { ubuntu: (name) => ['Ubuntu', name, '1.0'] }
+    };
+
+    await client.connectSocket();
+    assert.equal(capturedSocketConfig.qrTimeout, 5 * 60 * 1000);
+
+    const before = Date.now();
+    const code = await client.requestPairingCodeOnSocket(client.sock, '233200572859');
+    assert.equal(code, 'ABCD-1234');
+
+    const status = client.getConnectionStatus();
+    assert.equal(status.pairingCode, 'ABCD-1234');
+    assert.equal(status.pairingCodeTtlMs, 5 * 60 * 1000);
+    assert.ok(status.pairingCodeExpiresAt);
+    const expiryDelta = Date.parse(status.pairingCodeExpiresAt) - before;
+    assert.ok(expiryDelta >= 5 * 60 * 1000 - 100 && expiryDelta <= 5 * 60 * 1000 + 2000);
+    assert.ok(status.pairingCodeRemainingMs > 4 * 60 * 1000);
+
+    await client.stop();
+    assert.equal(client.getConnectionStatus().pairingCode, null);
+
+    // Fast-expiring client verifies automatic expiration & status pruning
+    const shortClient = new BaileysWhatsAppClient({
+      authDir: '.auth-test-short-ttl',
+      pairingPhoneNumber: '',
+      pairingCodeTtlMs: 40
+    });
+    const shortSock = { requestPairingCode: async () => 'WXYZ5678' };
+    await shortClient.requestPairingCodeOnSocket(shortSock, '233200572859');
+    assert.equal(shortClient.getConnectionStatus().pairingCode, 'WXYZ-5678');
+
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    const expiredStatus = shortClient.getConnectionStatus();
+    assert.equal(expiredStatus.pairingCode, null);
+    assert.equal(expiredStatus.pairingCodeExpiresAt, null);
+    assert.equal(expiredStatus.pairingCodeRemainingMs, 0);
+  } finally {
+    if (prevTtl === undefined) delete process.env.PAIRING_CODE_TTL_MS;
+    else process.env.PAIRING_CODE_TTL_MS = prevTtl;
+  }
+});

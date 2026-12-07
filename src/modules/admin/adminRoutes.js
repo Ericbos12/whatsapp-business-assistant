@@ -569,10 +569,13 @@ function createAdminRouter({
         return res.status(400).json({ error: 'Pairing codes are only used in Baileys mode' });
       }
 
+      const status = getStatusForTenant(tenantId);
       res.json({
         tenantId,
         pairingCode: code,
-        whatsapp: getStatusForTenant(tenantId)
+        expiresAt: status.pairingCodeExpiresAt || null,
+        ttlMs: status.pairingCodeTtlMs || null,
+        whatsapp: status
       });
     } catch (err) {
       res.status(400).json({ error: err.message });

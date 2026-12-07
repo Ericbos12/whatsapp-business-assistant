@@ -81,6 +81,9 @@ class BaileysSessionManager {
         pairingCode: null,
         pairingPhone: null,
         pairingCodeAt: null,
+        pairingCodeExpiresAt: null,
+        pairingCodeTtlMs: getEnv().pairingCodeTtlMs,
+        pairingCodeRemainingMs: 0,
         hasQr: false
       };
     }

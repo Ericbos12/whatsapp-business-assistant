@@ -36,6 +36,7 @@ function getEnv() {
     whatsappProvider: String(process.env.WHATSAPP_PROVIDER || 'baileys').trim().toLowerCase(),
     baileysAuthDir: String(process.env.BAILEYS_AUTH_DIR || '.auth').trim(),
     pairingPhoneNumber: String(process.env.PAIRING_PHONE_NUMBER || '').replace(/\D/g, ''),
+    pairingCodeTtlMs: toInt(process.env.PAIRING_CODE_TTL_MS, 5 * 60 * 1000),
     whatsappApiVersion: process.env.WHATSAPP_API_VERSION || 'v21.0',
     whatsappPhoneNumberId: String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim(),
     whatsappAccessToken: String(process.env.WHATSAPP_ACCESS_TOKEN || '').trim(),

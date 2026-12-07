@@ -84,6 +84,7 @@
     waCardTitle: document.getElementById('waCardTitle'),
     waStatusBadge: document.getElementById('waStatusBadge'),
     waPairingDisplay: document.getElementById('waPairingDisplay'),
+    waPairingTimer: document.getElementById('waPairingTimer'),
     waPairForm: document.getElementById('waPairForm'),
     waPhoneInput: document.getElementById('waPhoneInput'),
     waResetBtn: document.getElementById('waResetBtn'),
@@ -118,6 +119,60 @@
   };
 
   let bannerTimer = null;
+  let pairingCountdownTimer = null;
+
+  function renderPairingCode(code, expiresAt = null) {
+    if (pairingCountdownTimer) {
+      clearInterval(pairingCountdownTimer);
+      pairingCountdownTimer = null;
+    }
+    if (!code) {
+      els.waPairingDisplay.textContent = '';
+      els.waPairingDisplay.classList.add('hidden');
+      if (els.waPairingTimer) {
+        els.waPairingTimer.textContent = '';
+        els.waPairingTimer.classList.add('hidden');
+        els.waPairingTimer.classList.remove('expired');
+      }
+      return;
+    }
+
+    els.waPairingDisplay.textContent = code;
+    els.waPairingDisplay.classList.remove('hidden');
+
+    if (!els.waPairingTimer || !expiresAt) {
+      if (els.waPairingTimer) els.waPairingTimer.classList.add('hidden');
+      return;
+    }
+
+    const expiryMs = Date.parse(expiresAt);
+    if (!Number.isFinite(expiryMs)) {
+      els.waPairingTimer.classList.add('hidden');
+      return;
+    }
+
+    const tick = () => {
+      const remainingSec = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
+      if (remainingSec <= 0) {
+        clearInterval(pairingCountdownTimer);
+        pairingCountdownTimer = null;
+        els.waPairingDisplay.classList.add('hidden');
+        els.waPairingTimer.textContent =
+          'Pairing code expired — click "Get 8-Digit Code" to generate a fresh code.';
+        els.waPairingTimer.classList.add('expired');
+        els.waPairingTimer.classList.remove('hidden');
+        return;
+      }
+      const mins = Math.floor(remainingSec / 60);
+      const secs = String(remainingSec % 60).padStart(2, '0');
+      els.waPairingTimer.textContent = `Expires in ${mins}:${secs}`;
+      els.waPairingTimer.classList.remove('expired', 'hidden');
+    };
+
+    tick();
+    pairingCountdownTimer = setInterval(tick, 1000);
+  }
+
   function showBanner(msg, isError = false) {
     els.statusBanner.textContent = msg;
     els.statusBanner.classList.remove('hidden', 'error');
@@ -340,10 +395,9 @@
       els.waPhoneInput.value = wa.pairingPhone || tenant.pairing_phone || '';
     }
     if (wa.pairingCode && !wa.connected) {
-      els.waPairingDisplay.textContent = wa.pairingCode;
-      els.waPairingDisplay.classList.remove('hidden');
+      renderPairingCode(wa.pairingCode, wa.pairingCodeExpiresAt);
     } else {
-      els.waPairingDisplay.classList.add('hidden');
+      renderPairingCode(null);
     }
 
     // Meta Cloud API fields (optional collapsed section)
@@ -786,9 +840,9 @@
         method: 'POST',
         body: JSON.stringify({ phone })
       });
-      els.waPairingDisplay.textContent = res.pairingCode;
-      els.waPairingDisplay.classList.remove('hidden');
-      showBanner(`Pairing code ready: ${res.pairingCode}`);
+      renderPairingCode(res.pairingCode, res.expiresAt || res.whatsapp?.pairingCodeExpiresAt);
+      const ttlMin = Math.round(((res.ttlMs || res.whatsapp?.pairingCodeTtlMs || 300000) / 60000) * 10) / 10;
+      showBanner(`Pairing code ready: ${res.pairingCode} (valid for ${ttlMin} min)`);
       await refreshAll();
     } catch (err) {
       showBanner(err.message, true);
@@ -799,6 +853,7 @@
     if (!confirm('Disconnect and reset the WhatsApp link for this number?')) return;
     try {
       await api('/whatsapp/reset', { method: 'POST' });
+      renderPairingCode(null);
       showBanner('WhatsApp link reset. You can request a fresh pairing code now.');
       await refreshAll();
     } catch (err) {

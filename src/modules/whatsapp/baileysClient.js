@@ -182,6 +182,8 @@ function parseBaileysOwnerMessage(msg) {
   };
 }
 
+const DEFAULT_PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
+
 /**
  * Baileys-backed WhatsApp client with PostgreSQL session persistence (for 24/7 cloud hosting)
  * and browser-accessible pairing status / pairing-code generation via Admin Portal.
@@ -192,7 +194,8 @@ class BaileysWhatsAppClient {
     sessionId = 'default',
     authDir = null,
     pairingPhoneNumber = null,
-    handoverPhone = null
+    handoverPhone = null,
+    pairingCodeTtlMs = null
   } = {}) {
     const env = getEnv();
     this.db = db;
@@ -203,6 +206,12 @@ class BaileysWhatsAppClient {
     this.pairingPhoneNumber = normalizePhone(
       pairingPhoneNumber !== null && pairingPhoneNumber !== undefined ? pairingPhoneNumber : defaultPairing
     );
+    const rawTtl =
+      pairingCodeTtlMs !== null && pairingCodeTtlMs !== undefined
+        ? Number(pairingCodeTtlMs)
+        : env.pairingCodeTtlMs;
+    this.pairingCodeTtlMs =
+      Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_PAIRING_CODE_TTL_MS;
     this.handoverPhone = normalizePhone(handoverPhone || '');
     this.sock = null;
     this.connected = false;
@@ -211,6 +220,8 @@ class BaileysWhatsAppClient {
     this.lastPairingCode = null;
     this.lastPairingPhone = null;
     this.lastPairingCodeAt = null;
+    this.lastPairingCodeExpiresAt = null;
+    this.pairingExpiryTimer = null;
     this.lastQr = null;
     this.stopping = false;
     this.reconnectTimer = null;
@@ -233,7 +244,31 @@ class BaileysWhatsAppClient {
     return normalizePhone(rawId.split(':')[0].split('@')[0]) || null;
   }
 
+  clearPairingCodeState() {
+    if (this.pairingExpiryTimer) {
+      clearTimeout(this.pairingExpiryTimer);
+      this.pairingExpiryTimer = null;
+    }
+    this.lastPairingCode = null;
+    this.lastPairingCodeAt = null;
+    this.lastPairingCodeExpiresAt = null;
+  }
+
+  pruneExpiredPairingCode() {
+    if (!this.lastPairingCode || !this.lastPairingCodeExpiresAt) return;
+    const expiresMs = Date.parse(this.lastPairingCodeExpiresAt);
+    if (!Number.isFinite(expiresMs) || Date.now() >= expiresMs) {
+      this.clearPairingCodeState();
+    }
+  }
+
   getConnectionStatus() {
+    this.pruneExpiredPairingCode();
+    const activeCode = this.connected ? null : this.lastPairingCode;
+    const expiresAt = activeCode ? this.lastPairingCodeExpiresAt : null;
+    const remainingMs =
+      activeCode && expiresAt ? Math.max(0, Date.parse(expiresAt) - Date.now()) : 0;
+
     return {
       provider: 'baileys',
       sessionId: this.sessionId,
@@ -242,9 +277,12 @@ class BaileysWhatsAppClient {
       connectedPhone: this.connected ? this.getConnectedPhone() : null,
       state: this.connectionState,
       authStorage: this.authStorageType,
-      pairingCode: this.connected ? null : this.lastPairingCode,
+      pairingCode: activeCode,
       pairingPhone: this.lastPairingPhone || this.pairingPhoneNumber || null,
-      pairingCodeAt: this.lastPairingCodeAt,
+      pairingCodeAt: activeCode ? this.lastPairingCodeAt : null,
+      pairingCodeExpiresAt: expiresAt,
+      pairingCodeTtlMs: this.pairingCodeTtlMs,
+      pairingCodeRemainingMs: remainingMs,
       hasQr: Boolean(!this.connected && this.lastQr)
     };
   }
@@ -350,7 +388,8 @@ class BaileysWhatsAppClient {
       browser: Browsers.ubuntu('Chrome'),
       printQRInTerminal: false,
       markOnlineOnConnect: false,
-      syncFullHistory: false
+      syncFullHistory: false,
+      qrTimeout: this.pairingCodeTtlMs
     });
 
     this.sock = sock;
@@ -384,7 +423,7 @@ class BaileysWhatsAppClient {
         this.connected = true;
         this.connectionState = 'open';
         this.pairingRequested = false;
-        this.lastPairingCode = null;
+        this.clearPairingCodeState();
         this.lastQr = null;
         logger.info(
           { sessionId: this.sessionId, authStorage: this.authStorageType },
@@ -461,12 +500,33 @@ class BaileysWhatsAppClient {
     }
     const code = await sock.requestPairingCode(clean);
     const formatted = code?.match(/.{1,4}/g)?.join('-') || code;
+    const now = Date.now();
+    const expiresAt = now + this.pairingCodeTtlMs;
+    this.clearPairingCodeState();
     this.lastPairingCode = formatted;
     this.lastPairingPhone = clean;
-    this.lastPairingCodeAt = new Date().toISOString();
+    this.lastPairingCodeAt = new Date(now).toISOString();
+    this.lastPairingCodeExpiresAt = new Date(expiresAt).toISOString();
 
+    this.pairingExpiryTimer = setTimeout(() => {
+      if (!this.connected) {
+        logger.info(
+          { sessionId: this.sessionId, phone: clean, ttlMs: this.pairingCodeTtlMs },
+          'WhatsApp pairing code expired'
+        );
+        this.clearPairingCodeState();
+      }
+    }, this.pairingCodeTtlMs);
+    if (typeof this.pairingExpiryTimer.unref === 'function') {
+      this.pairingExpiryTimer.unref();
+    }
+
+    const minutesLabel = (this.pairingCodeTtlMs / 60000).toFixed(
+      this.pairingCodeTtlMs % 60000 === 0 ? 0 : 1
+    );
     console.log('\n==============================================================');
     console.log(`WHATSAPP PAIRING CODE FOR +${clean}: ${formatted}`);
+    console.log(`Valid for ${minutesLabel} minute(s) (until ${this.lastPairingCodeExpiresAt})`);
     console.log('WhatsApp -> Linked Devices -> Link a Device -> Link with phone number');
     console.log('==============================================================\n');
     return formatted;
@@ -507,7 +567,7 @@ class BaileysWhatsAppClient {
       this.sock = null;
     }
     this.connected = false;
-    this.lastPairingCode = null;
+    this.clearPairingCodeState();
     this.lastQr = null;
 
     if (typeof this.clearAuthFn === 'function') {
@@ -585,6 +645,7 @@ class BaileysWhatsAppClient {
   async stop() {
     this.stopping = true;
     clearTimeout(this.reconnectTimer);
+    this.clearPairingCodeState();
     if (this.sock) {
       try {
         this.sock.end(undefined);

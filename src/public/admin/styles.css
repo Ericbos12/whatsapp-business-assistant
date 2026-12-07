@@ -425,6 +425,15 @@ input:focus, select:focus, textarea:focus {
   padding: 1rem;
   text-align: center;
 }
+.pairing-timer {
+  font-size: 0.84rem;
+  color: #fcd34d;
+  text-align: center;
+  margin-top: -0.35rem;
+}
+.pairing-timer.expired {
+  color: #fca5a5;
+}
 
 .copy-url-box {
   display: flex;
