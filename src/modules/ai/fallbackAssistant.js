@@ -491,7 +491,8 @@ function generateClientTenantFallback({ tenant, userMessage, historyMessages = [
 }
 
 function generateFallbackResponse({ tenant = null, userMessage, historyMessages = [], customer = {}, lead = null, knowledgeBase = [] }) {
-  if (tenant && tenant.id && tenant.id !== 'default') {
+  const hasCustomBrain = Boolean(tenant?.brain_text && String(tenant.brain_text).trim());
+  if ((tenant && tenant.id && tenant.id !== 'default') || hasCustomBrain) {
     return generateClientTenantFallback({ tenant, userMessage, historyMessages, customer, lead, knowledgeBase });
   }
 

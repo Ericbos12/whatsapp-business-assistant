@@ -4,12 +4,29 @@ const { safeJsonParse } = require('../../utils/sanitize');
 const { logger } = require('../../utils/logger');
 
 const DEFAULT_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
   'gemini-flash-lite-latest',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-flash-latest',
-  'gemini-2.0-flash'
+  'gemini-3.8-flash'
 ];
+
+function buildCandidateModels(configuredModel) {
+  const clean = String(configuredModel || '').trim();
+  // Keep proven fast Gemini 3.5/3.6 models ahead of volatile `-latest` aliases
+  if (!clean || clean === 'gemini-flash-lite-latest' || clean === 'gemini-flash-latest') {
+    return Array.from(new Set([...DEFAULT_FALLBACK_MODELS, clean].filter(Boolean)));
+  }
+  return Array.from(new Set([clean, ...DEFAULT_FALLBACK_MODELS].filter(Boolean)));
+}
+
+function extractTextFromParts(parts = []) {
+  return (parts || [])
+    .filter((p) => p && !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('');
+}
 
 function stripCodeFences(text) {
   return String(text || '')
@@ -55,9 +72,7 @@ async function generateWithGemini({ systemPrompt, historyMessages, userMessage, 
   }
 
   const contents = buildGeminiContents(historyMessages, userMessage);
-  const candidateModels = Array.from(
-    new Set([env.geminiModel, ...DEFAULT_FALLBACK_MODELS].filter(Boolean))
-  );
+  const candidateModels = buildCandidateModels(env.geminiModel);
 
   let lastError = null;
 
@@ -79,12 +94,12 @@ async function generateWithGemini({ systemPrompt, historyMessages, userMessage, 
         },
         {
           headers: { 'Content-Type': 'application/json' },
-          timeout: Math.min(env.aiTimeoutMs, 20000)
+          timeout: Math.min(env.aiTimeoutMs, 15000)
         }
       );
 
       const parts = res.data?.candidates?.[0]?.content?.parts || [];
-      const rawText = stripCodeFences(parts.map((p) => p.text || '').join(''));
+      const rawText = stripCodeFences(extractTextFromParts(parts));
       const parsed = safeJsonParse(rawText);
       if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
         return { ...parsed, provider: `gemini:${model}` };
@@ -106,9 +121,7 @@ async function classifyJsonWithGemini({ systemPrompt, userPrompt, httpClient = a
     throw new Error('GEMINI_API_KEY is not configured');
   }
 
-  const candidateModels = Array.from(
-    new Set([env.geminiModel, ...DEFAULT_FALLBACK_MODELS].filter(Boolean))
-  );
+  const candidateModels = buildCandidateModels(env.geminiModel);
 
   let lastError = null;
 
@@ -135,7 +148,7 @@ async function classifyJsonWithGemini({ systemPrompt, userPrompt, httpClient = a
       );
 
       const parts = res.data?.candidates?.[0]?.content?.parts || [];
-      const rawText = stripCodeFences(parts.map((p) => p.text || '').join(''));
+      const rawText = stripCodeFences(extractTextFromParts(parts));
       const parsed = safeJsonParse(rawText);
       if (parsed && typeof parsed === 'object') {
         return { ...parsed, provider: `gemini:${model}` };

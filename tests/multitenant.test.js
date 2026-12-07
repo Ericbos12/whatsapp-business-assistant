@@ -465,6 +465,30 @@ test('One-Box custom AI demo prompt replaces stale KB, bypasses screening on "de
     });
     assert.equal(resFallback.demoStarted, true);
     assert.match(resFallback.replies[0], /Live WhatsApp Commerce Bot Demo/i);
+
+    // 5. Training the primary 'default' bot with custom brain_text also honors brain_text (not legacy hardcoded prompt)
+    const defaultTrainRes = await fetch(`${ctx.baseUrl}/api/admin/train-bot`, {
+      method: 'POST',
+      headers: { ...masterHeaders, 'X-Tenant-Id': 'default' },
+      body: JSON.stringify({
+        brain_text: customPrompt,
+        name: 'Software Engineering & AI Solutions',
+        owner_name: 'Eric',
+        purpose_screening_enabled: true
+      })
+    });
+    assert.equal(defaultTrainRes.status, 200);
+    const defaultDemoRes = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'default-custom-demo-1',
+      from: '233240999666',
+      waId: '233240999666',
+      senderName: 'Kofi',
+      type: 'text',
+      text: 'demo'
+    });
+    assert.equal(defaultDemoRes.demoStarted, true);
+    assert.match(defaultDemoRes.replies[0], /Live WhatsApp Commerce Bot Demo/i);
   } finally {
     await ctx.close();
   }

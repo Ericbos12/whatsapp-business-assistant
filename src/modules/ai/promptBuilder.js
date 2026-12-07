@@ -183,7 +183,8 @@ function buildSystemPrompt({
   lead = null,
   conversation = {}
 }) {
-  if (tenant && tenant.id && tenant.id !== 'default') {
+  const hasCustomBrain = Boolean(tenant?.brain_text && String(tenant.brain_text).trim());
+  if ((tenant && tenant.id && tenant.id !== 'default') || hasCustomBrain) {
     return buildClientTenantPrompt({ tenant, knowledgeBase, products, activeOrder, customer, lead, conversation });
   }
 

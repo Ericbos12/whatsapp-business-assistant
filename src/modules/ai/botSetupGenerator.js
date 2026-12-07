@@ -5,11 +5,12 @@ const { logger } = require('../../utils/logger');
 
 const VALID_CATEGORIES = new Set(['service', 'pricing', 'faq', 'policy', 'business_info']);
 const GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
   'gemini-flash-lite-latest',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-flash-latest',
-  'gemini-2.0-flash'
+  'gemini-3.8-flash'
 ];
 
 function isDirectAiPrompt(text = '') {
@@ -322,7 +323,11 @@ Return ONLY valid JSON matching this exact schema:
 }
 
 async function callGeminiSetup({ systemPrompt, userPrompt, env, httpClient }) {
-  const models = Array.from(new Set([env.geminiModel, ...GEMINI_MODELS].filter(Boolean)));
+  const configured = String(env.geminiModel || '').trim();
+  const models =
+    !configured || configured === 'gemini-flash-lite-latest' || configured === 'gemini-flash-latest'
+      ? Array.from(new Set([...GEMINI_MODELS, configured].filter(Boolean)))
+      : Array.from(new Set([configured, ...GEMINI_MODELS].filter(Boolean)));
   let lastErr = null;
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
@@ -340,11 +345,15 @@ async function callGeminiSetup({ systemPrompt, userPrompt, env, httpClient }) {
         },
         {
           headers: { 'Content-Type': 'application/json' },
-          timeout: Math.min(env.aiTimeoutMs, 20000)
+          timeout: Math.min(env.aiTimeoutMs, 15000)
         }
       );
       const parts = res.data?.candidates?.[0]?.content?.parts || [];
-      const parsed = safeJsonParse(stripCodeFences(parts.map((p) => p.text || '').join('')));
+      const rawText = parts
+        .filter((p) => p && !p.thought && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('');
+      const parsed = safeJsonParse(stripCodeFences(rawText));
       if (parsed && typeof parsed === 'object') {
         return { parsed, provider: `gemini:${model}` };
       }

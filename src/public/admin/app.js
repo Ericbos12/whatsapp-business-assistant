@@ -719,7 +719,13 @@
       const s = res.summary || {};
       const prodNote = s.productsExtracted ? ` and ${s.productsExtracted} priced item(s)` : '';
       const providerNote = s.provider ? ` [${s.provider}]` : '';
-      showBanner(`✅ Bot trained${providerNote}! Welcome message, ${s.knowledgeItemsUpdated || 0} knowledge item(s)${prodNote} updated.`);
+      const pauseWarn = state.globalPaused
+        ? ' ⚠️ AI is currently PAUSED for this number — click "▶ Resume AI" at the top right so it replies on WhatsApp!'
+        : '';
+      showBanner(
+        `✅ Bot trained${providerNote}! Welcome message, ${s.knowledgeItemsUpdated || 0} knowledge item(s)${prodNote} updated.${pauseWarn}`,
+        state.globalPaused
+      );
       await refreshAll();
     } catch (err) {
       showBanner(err.message, true);
