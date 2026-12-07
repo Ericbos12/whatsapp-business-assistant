@@ -160,6 +160,37 @@ html, body {
   font-size: 0.88rem;
 }
 
+.bot-card-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+
+.bot-card-row .bot-card {
+  flex: 1;
+  min-width: 0;
+}
+
+.bot-card-del {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: #fca5a5;
+  cursor: pointer;
+  padding: 0 0.55rem;
+  font-size: 0.88rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.bot-card-del:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
 .bot-card-num {
   font-size: 0.76rem;
   color: var(--muted);

@@ -52,6 +52,7 @@
         <div class="topbar-actions">
           <button id="copyClientKeyBtn" type="button" class="btn btn-ghost btn-sm hidden">Copy Client Key</button>
           <button id="globalPauseBtn" type="button" class="btn btn-warning btn-sm">Pause AI</button>
+          <button id="topDeleteBotBtn" type="button" class="btn btn-danger btn-sm hidden">🗑 Delete Number</button>
           <button id="refreshBtn" type="button" class="btn btn-ghost btn-sm">↻ Refresh</button>
         </div>
       </header>
@@ -288,7 +289,8 @@ Rules: Be polite, reply shortly, and ask for the customer's name and location."
             <form id="waPairForm" class="reply-form">
               <input id="waPhoneInput" type="text" placeholder="e.g. 233200572859" />
               <button type="submit" class="btn btn-primary">Get 8-Digit Code</button>
-              <button type="button" id="waResetBtn" class="btn btn-danger">Reset Link</button>
+              <button type="button" id="waResetBtn" class="btn btn-ghost">Reset Link</button>
+              <button type="button" id="waDeleteBotBtn" class="btn btn-danger hidden">🗑 Delete Number</button>
             </form>
             <p id="waStorageInfo" class="muted"></p>
           </div>

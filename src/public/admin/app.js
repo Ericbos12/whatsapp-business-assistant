@@ -30,6 +30,7 @@
     activeAiBadge: document.getElementById('activeAiBadge'),
     copyClientKeyBtn: document.getElementById('copyClientKeyBtn'),
     globalPauseBtn: document.getElementById('globalPauseBtn'),
+    topDeleteBotBtn: document.getElementById('topDeleteBotBtn'),
     refreshBtn: document.getElementById('refreshBtn'),
     mainTabsNav: document.getElementById('mainTabsNav'),
     inboxAlertCount: document.getElementById('inboxAlertCount'),
@@ -88,6 +89,7 @@
     waPairForm: document.getElementById('waPairForm'),
     waPhoneInput: document.getElementById('waPhoneInput'),
     waResetBtn: document.getElementById('waResetBtn'),
+    waDeleteBotBtn: document.getElementById('waDeleteBotBtn'),
     waStorageInfo: document.getElementById('waStorageInfo'),
     metaApiForm: document.getElementById('metaApiForm'),
     metaWebhookUrl: document.getElementById('metaWebhookUrl'),
@@ -273,12 +275,43 @@
     els.messageThread.innerHTML = '';
   }
 
+  async function deleteNumberBot(tenant) {
+    if (!tenant || tenant.id === 'default') return;
+    const phone = tenant.whatsapp?.connectedPhone || tenant.pairing_phone || '';
+    const label = phone ? `${tenant.name} (+${phone})` : tenant.name;
+    if (
+      !confirm(
+        `Delete WhatsApp number "${label}"?\n\nThis will disconnect WhatsApp and permanently remove its bot settings, chats, and orders.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await api(`/tenants/${encodeURIComponent(tenant.id)}`, { method: 'DELETE' });
+      if (state.activeTenantId === tenant.id) {
+        state.activeTenantId = 'default';
+        localStorage.setItem('wa_active_tenant', 'default');
+        clearActiveConversation();
+        renderPairingCode(null);
+      }
+      showBanner(`Deleted "${label}".`);
+      await refreshAll();
+    } catch (err) {
+      showBanner(err.message, true);
+    }
+  }
+
   function renderBotSidebar() {
     els.botSidebarList.innerHTML = '';
     state.tenants.forEach((t, index) => {
       const wa = t.whatsapp || {};
       const connected = Boolean(wa.connected);
       const displayPhone = wa.connectedPhone || t.pairing_phone || t.handover_phone || 'Not linked yet';
+      const canDelete = state.role === 'master' && t.id !== 'default';
+
+      const row = document.createElement('div');
+      row.className = 'bot-card-row';
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `bot-card ${t.id === state.activeTenantId ? 'active' : ''}`;
@@ -297,7 +330,23 @@
         switchMainTab('train');
         await refreshAll();
       });
-      els.botSidebarList.appendChild(btn);
+      row.appendChild(btn);
+
+      if (canDelete) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'bot-card-del';
+        delBtn.title = `Delete ${t.name}`;
+        delBtn.setAttribute('aria-label', `Delete ${t.name}`);
+        delBtn.textContent = '🗑';
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteNumberBot(t);
+        });
+        row.appendChild(delBtn);
+      }
+
+      els.botSidebarList.appendChild(row);
     });
   }
 
@@ -368,11 +417,10 @@
     els.quickHandoverPhone.value = tenant.handover_phone || '';
     els.quickAlertEmail.value = tenant.notification_email || '';
 
-    if (state.role === 'master' && tenant.id !== 'default') {
-      els.deleteBotBtn.classList.remove('hidden');
-    } else {
-      els.deleteBotBtn.classList.add('hidden');
-    }
+    const canDeleteActive = state.role === 'master' && tenant.id !== 'default';
+    els.deleteBotBtn.classList.toggle('hidden', !canDeleteActive);
+    if (els.topDeleteBotBtn) els.topDeleteBotBtn.classList.toggle('hidden', !canDeleteActive);
+    if (els.waDeleteBotBtn) els.waDeleteBotBtn.classList.toggle('hidden', !canDeleteActive);
 
     // AI Pause status
     state.globalPaused = Boolean(overview.settings?.global_automation_paused);
@@ -730,20 +778,13 @@
     }
   });
 
-  els.deleteBotBtn.addEventListener('click', async () => {
-    const t = state.activeTenant;
-    if (!t || t.id === 'default') return;
-    if (!confirm(`Delete "${t.name}" and all its chats/orders?`)) return;
-    try {
-      await api(`/tenants/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
-      state.activeTenantId = 'default';
-      localStorage.setItem('wa_active_tenant', 'default');
-      showBanner(`Deleted "${t.name}".`);
-      await refreshAll();
-    } catch (err) {
-      showBanner(err.message, true);
-    }
-  });
+  els.deleteBotBtn.addEventListener('click', () => deleteNumberBot(state.activeTenant));
+  if (els.topDeleteBotBtn) {
+    els.topDeleteBotBtn.addEventListener('click', () => deleteNumberBot(state.activeTenant));
+  }
+  if (els.waDeleteBotBtn) {
+    els.waDeleteBotBtn.addEventListener('click', () => deleteNumberBot(state.activeTenant));
+  }
 
   els.copyClientKeyBtn.addEventListener('click', async () => {
     const key = state.activeTenant?.admin_api_key || '';
