@@ -935,6 +935,7 @@ function createAdminRouter({
         price_minor: priceMinor,
         currency: body.currency,
         stock_quantity: body.stock_quantity,
+        image_url: body.image_url,
         is_active: body.is_active !== false,
         sort_order: body.sort_order ?? 50
       });
@@ -962,6 +963,7 @@ function createAdminRouter({
         price_minor: priceMinor,
         currency: body.currency,
         stock_quantity: body.stock_quantity,
+        image_url: body.image_url,
         is_active: body.is_active !== false,
         sort_order: body.sort_order ?? 50
       });

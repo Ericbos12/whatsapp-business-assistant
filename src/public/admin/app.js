@@ -117,7 +117,8 @@
     quickProductForm: document.getElementById('quickProductForm'),
     prodName: document.getElementById('prodName'),
     prodPrice: document.getElementById('prodPrice'),
-    prodStock: document.getElementById('prodStock')
+    prodStock: document.getElementById('prodStock'),
+    prodImageUrl: document.getElementById('prodImageUrl')
   };
 
   let bannerTimer = null;
@@ -633,12 +634,13 @@
       const div = document.createElement('div');
       div.className = 'list-item';
       const stock = p.stock_quantity === null || p.stock_quantity === undefined ? 'Unlimited' : `${p.stock_quantity} left`;
+      const photoBadge = p.image_url ? ' • 📷 Photo linked' : '';
       div.innerHTML = `
         <div class="list-item-head">
           <span>${escapeHtml(p.name)} — <strong>${formatMoney(p.price_minor, p.currency)}</strong></span>
           <button type="button" class="btn btn-sm btn-danger" data-action="delete">Remove</button>
         </div>
-        <p class="muted">Stock: ${stock}</p>
+        <p class="muted">Stock: ${stock}${photoBadge}</p>
       `;
       div.querySelector('[data-action="delete"]').addEventListener('click', async () => {
         try {
@@ -962,6 +964,7 @@
           name: els.prodName.value.trim(),
           price: els.prodPrice.value,
           stock_quantity: els.prodStock.value === '' ? null : Number(els.prodStock.value),
+          image_url: els.prodImageUrl?.value?.trim() || null,
           is_active: true
         })
       });

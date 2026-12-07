@@ -72,11 +72,45 @@ function slugifyTenantId(input) {
     .slice(0, 48);
 }
 
+function sanitizeImageUrl(input) {
+  const raw = cleanText(input, 1000);
+  if (!raw) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.username || parsed.password) return null;
+  const host = String(parsed.hostname || '').toLowerCase();
+  if (!host) return null;
+  // Block localhost, private/link-local IPs, and internal hostnames (SSRF protection)
+  if (
+    host === 'localhost' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^0\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^\[?(fe80|fc00|fd[0-9a-f]{2}):/i.test(host)
+  ) {
+    return null;
+  }
+  return parsed.toString();
+}
+
 module.exports = {
   normalizePhone,
   cleanText,
   sanitizeStringArray,
   isValidEmail,
   safeJsonParse,
-  slugifyTenantId
+  slugifyTenantId,
+  sanitizeImageUrl
 };

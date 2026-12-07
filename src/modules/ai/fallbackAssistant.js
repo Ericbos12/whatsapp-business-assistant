@@ -1,8 +1,20 @@
 const {
   AI_IDENTITY_DISCLOSURE,
   FALLBACK_CONFUSED_MESSAGE,
-  GENERAL_IT_FALLBACK
+  GENERAL_IT_FALLBACK,
+  DEMO_SAMPLE_IMAGES
 } = require('../../config/constants');
+
+function pickDemoSampleImage(contextText = '') {
+  const s = String(contextText || '').toLowerCase();
+  if (/\b(sneaker|shoe|trainer|boot|footwear)\b/.test(s)) return DEMO_SAMPLE_IMAGES.sneakers;
+  if (/\b(bag|tote|purse|handbag|backpack|leather)\b/.test(s)) return DEMO_SAMPLE_IMAGES.bag;
+  if (/\b(watch|smartwatch|timepiece)\b/.test(s)) return DEMO_SAMPLE_IMAGES.watch;
+  if (/\b(food|jollof|rice|chicken|burger|pizza|restaurant|kitchen|meal|menu)\b/.test(s)) return DEMO_SAMPLE_IMAGES.food;
+  if (/\b(headphone|gadget|phone|laptop|electronic|tech|earbud)\b/.test(s)) return DEMO_SAMPLE_IMAGES.electronics;
+  if (/\b(salon|spa|beauty|skincare|facial|clinic|cosmetic)\b/.test(s)) return DEMO_SAMPLE_IMAGES.beauty;
+  return DEMO_SAMPLE_IMAGES.fashion;
+}
 const { isValidEmail } = require('../../utils/sanitize');
 
 /**
@@ -388,10 +400,12 @@ function generateClientTenantFallback({
       );
     if (inActiveDemo) {
       if (/\b(pic|pics|picture|pictures|photo|photos|image|images|see it|show me|look like)\b/i.test(lower)) {
+        const sampleImage = pickDemoSampleImage(`${text} ${conversation?.summary || ''} ${lastOut}`);
         return {
           reply:
-            `📸 In a live production WhatsApp store, I can automatically send high-resolution product photos, size/color options, and instant payment links right here in chat!\n\n` +
-            `This interactive demo runs in fast text mode—would you like to *add that item to your sample cart*, ask about delivery, or reply *"I want one"* to build this for your own business?`,
+            `📸 Here's a sample product photo from the demo store!\n\n` +
+            `In your live WhatsApp store, customers see your real product photos and can order or pay right inside chat. Would you like to *add this item to your sample cart*, ask about delivery, or reply *"I want one"* to build this for your own business?`,
+          image_url: sampleImage,
           intent: 'order',
           customer_updates: customerUpdates,
           lead_updates: {},

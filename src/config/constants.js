@@ -196,6 +196,16 @@ const SERVICE_LIST_SECTIONS = [
   }
 ];
 
+const DEMO_SAMPLE_IMAGES = {
+  sneakers: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=800&q=80',
+  bag: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=800&q=80',
+  watch: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800&q=80',
+  fashion: 'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?w=800&q=80',
+  food: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800&q=80',
+  electronics: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800&q=80',
+  beauty: 'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=800&q=80'
+};
+
 module.exports = {
   WELCOME_MESSAGE,
   BUSINESS_CONFIRMED_MESSAGE,
@@ -208,5 +218,6 @@ module.exports = {
   DEFAULT_KNOWLEDGE_BASE,
   PURPOSE_SCREENING_BUTTONS,
   QUICK_SERVICE_BUTTONS,
-  SERVICE_LIST_SECTIONS
+  SERVICE_LIST_SECTIONS,
+  DEMO_SAMPLE_IMAGES
 };

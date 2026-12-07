@@ -369,7 +369,7 @@ async function callGeminiSetup({ systemPrompt, userPrompt, env, httpClient }) {
 
 async function callOpenAISetup({ systemPrompt, userPrompt, env, httpClient }) {
   const res = await httpClient.post(
-    'https://api.openai.com/v1/chat/completions',
+    `${env.openaiBaseUrl}/chat/completions`,
     {
       model: env.openaiModel,
       temperature: 0.4,

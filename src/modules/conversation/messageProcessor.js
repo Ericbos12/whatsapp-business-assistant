@@ -188,18 +188,23 @@ class MessageProcessor {
     to,
     conversationId,
     text,
+    imageUrl = null,
     interactiveMode = 'text',
     interactivePayload = null
   }) {
     let sendResult = { waMessageId: null };
     let deliveryStatus = 'logged';
+    let sentAsImage = false;
     const client = tenant
       ? await this.resolveClientForTenant(tenant)
       : this.getClientForTenant(tenantId);
 
     if (client?.isConfigured()) {
       try {
-        if (interactiveMode === 'purpose_screening') {
+        if (imageUrl && typeof client.sendImage === 'function') {
+          sendResult = await client.sendImage(to, imageUrl, text);
+          sentAsImage = true;
+        } else if (interactiveMode === 'purpose_screening') {
           sendResult = await client.sendInteractiveButtons(
             to,
             text,
@@ -234,11 +239,12 @@ class MessageProcessor {
         }
         deliveryStatus = 'sent';
       } catch (err) {
-        logger.error({ tenantId, err: err.message, to, interactiveMode }, 'WhatsApp send failed');
-        // Fallback to plain text if interactive payload rejected
-        if (interactiveMode !== 'text') {
+        logger.error({ tenantId, err: err.message, to, interactiveMode, hasImage: Boolean(imageUrl) }, 'WhatsApp send failed');
+        // Fallback to plain text if image or interactive payload rejected
+        if (imageUrl || interactiveMode !== 'text') {
           try {
             sendResult = await client.sendText(to, text);
+            sentAsImage = false;
             deliveryStatus = 'sent';
           } catch (fallbackErr) {
             logger.error({ tenantId, err: fallbackErr.message, to }, 'WhatsApp plain text fallback failed');
@@ -255,12 +261,12 @@ class MessageProcessor {
       waMessageId: sendResult.waMessageId,
       direction: 'outbound',
       senderType: 'assistant',
-      messageType: interactiveMode === 'text' ? 'text' : 'interactive',
+      messageType: sentAsImage ? 'image' : interactiveMode === 'text' ? 'text' : 'interactive',
       content: text,
       deliveryStatus
     });
 
-    return { saved, deliveryStatus, waMessageId: sendResult.waMessageId };
+    return { saved, deliveryStatus, waMessageId: sendResult.waMessageId, sentAsImage };
   }
 
   /**
@@ -912,13 +918,14 @@ class MessageProcessor {
         }
       }
 
-      // Send AI response (with interactive service list for default tenant when exploring services)
+      // Send AI response (with real WhatsApp image when aiResult.image_url is present)
       const out = await this.dispatchOutbound({
         tenantId: tenant.id,
         tenant,
         to: updatedCustomer.phone,
         conversationId: conversation.id,
         text: aiResult.reply || FALLBACK_ERROR_MESSAGE,
+        imageUrl: aiResult.image_url || null,
         interactiveMode: isDefaultTenant && aiResult.show_service_list ? 'service_list' : 'text'
       });
       replies.push(out.saved.content);

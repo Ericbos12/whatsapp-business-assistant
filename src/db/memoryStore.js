@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { DEFAULT_KNOWLEDGE_BASE } = require('../config/constants');
-const { normalizePhone, cleanText, sanitizeStringArray, slugifyTenantId } = require('../utils/sanitize');
+const { normalizePhone, cleanText, sanitizeStringArray, slugifyTenantId, sanitizeImageUrl } = require('../utils/sanitize');
 
 function generateTenantApiKey() {
   return `bot_${crypto.randomBytes(20).toString('hex')}`;
@@ -845,6 +845,7 @@ class MemoryStore {
     price_minor,
     currency = null,
     stock_quantity = null,
+    image_url = null,
     is_active = true,
     sort_order = 50
   }) {
@@ -885,6 +886,7 @@ class MemoryStore {
       price_minor: parsedPrice,
       currency: resolvedCurrency,
       stock_quantity: parsedStock,
+      image_url: sanitizeImageUrl(image_url) || null,
       is_active: Boolean(is_active),
       sort_order: Number(sort_order) || 50,
       created_at: existing?.created_at || now,

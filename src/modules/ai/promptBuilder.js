@@ -5,6 +5,8 @@
  * never permanently hardcoded in code.
  */
 
+const { DEMO_SAMPLE_IMAGES } = require('../../config/constants');
+
 function formatKnowledgeBase(items = []) {
   const active = items.filter((item) => item.is_active !== false);
   if (active.length === 0) {
@@ -59,7 +61,7 @@ function formatProductCatalog(products = []) {
             : 'OUT OF STOCK';
       return `- [${p.sku}] ${p.name} (${p.category || 'General'}): ${price} (${stock})${
         p.description ? ` — ${p.description}` : ''
-      }`;
+      }${p.image_url ? ` [Photo URL: ${p.image_url}]` : ''}`;
     })
     .join('\n');
 }
@@ -111,8 +113,17 @@ function buildClientTenantPrompt({
       }\nAUTOMATED ORDERING & PAYSTACK PAYMENT RULES:\n- When the customer asks to see the menu/catalog/products, set "order_action": { "type": "show_catalog" }.\n- When the customer wants to order specific items from the Live Product Catalog above, set "order_action": { "type": "upsert_items", "items": [{ "sku": "<exact sku>", "name": "<exact name>", "quantity": 1 }], "fulfillment_type": "delivery|pickup", "delivery_address": null }. NEVER compute totals yourself—the backend calculates exact prices and sends the summary & payment buttons.\n- When the customer gives their delivery address or chooses pickup for their active order, set "order_action": { "type": "set_delivery", "fulfillment_type": "delivery|pickup", "delivery_address": "..." }.\n- When the customer confirms checkout, set "order_action": { "type": "confirm_order" }.\n- When the customer asks to pay by payment link/card, set "order_action": { "type": "choose_payment_link" }.\n- When the customer asks to pay by direct Mobile Money prompt, set "order_action": { "type": "start_momo", "momo_phone": "<phone or null>", "momo_provider": "mtn|vod|tgo|null" }.\n- When the customer asks to cancel or check their order status, use "cancel_order" or "check_order_status".\n`
     : '';
 
+  const isDemoTenant =
+    /\bdemo\b/i.test(String(tenant.brain_text || '')) ||
+    /\[DEMO_MODE\]/i.test(String(tenant.system_instructions || ''));
+  const demoPhotoSection = isDemoTenant
+    ? `\nWHATSAPP PHOTO SENDING (SAMPLE DEMO PRODUCT PHOTOS):\n- You CAN send real WhatsApp images! Whenever a customer asks to see a picture/photo of an item (or when showcasing a product), set "image_url" in your JSON to a matching https:// URL from the Live Product Catalog, Owner Instructions, or these verified sample demo photos:\n${Object.entries(DEMO_SAMPLE_IMAGES)
+        .map(([label, url]) => `  - ${label}: ${url}`)
+        .join('\n')}\n- NEVER invent or guess an image URL—only use an exact https:// URL listed here, in the catalog, or in the Owner's Instructions. Leave "image_url": null when sending normal text replies.\n`
+    : `\nWHATSAPP PHOTO SENDING:\n- If the customer asks to see a picture/photo of a product that has a [Photo URL: https://...] in the Live Product Catalog or Owner Instructions, set "image_url" to that exact URL so WhatsApp sends the real photo with your reply as the caption. Otherwise set "image_url": null. NEVER invent an image URL.\n`;
+
   return `You are the official AI-powered WhatsApp Business Assistant for ${businessName} (${botRole}), supporting ${ownerName}.
-${ownerBrainSection}${customInstructions}
+${ownerBrainSection}${customInstructions}${demoPhotoSection}
 ROLE & COMMUNICATION STYLE:
 - Act as a helpful, friendly, professional AI assistant for ${businessName} following the Owner's Direct Prompt & Instructions above.
 - Keep WhatsApp replies clear, natural, warm, and easy to scan.
@@ -140,6 +151,7 @@ OUTPUT FORMAT (STRICT JSON ONLY):
 Return ONLY valid JSON with this exact schema:
 {
   "reply": "Your natural WhatsApp response text to the customer",
+  "image_url": null,
   "intent": "greeting|services|pricing|payment|order|discovery|handover|general|unknown",
   "customer_updates": {
     "name": null,

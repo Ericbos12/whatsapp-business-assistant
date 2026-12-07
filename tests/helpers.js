@@ -23,6 +23,14 @@ class MockWhatsAppClient {
     return { waMessageId };
   }
 
+  async sendImage(to, imageUrl, caption = '') {
+    if (this.failSend) throw new Error('Simulated WhatsApp API outage');
+    this.counter += 1;
+    const waMessageId = `wamid.img.${this.counter}`;
+    this.sentMessages.push({ kind: 'image', to, imageUrl, caption, body: caption, waMessageId });
+    return { waMessageId };
+  }
+
   async sendInteractiveButtons(to, body, buttons) {
     if (this.failSend) throw new Error('Simulated WhatsApp API outage');
     this.counter += 1;

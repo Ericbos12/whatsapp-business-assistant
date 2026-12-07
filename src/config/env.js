@@ -49,6 +49,7 @@ function getEnv() {
     aiTimeoutMs: toInt(process.env.AI_TIMEOUT_MS, 25000),
     aiMaxHistoryMessages: toInt(process.env.AI_MAX_HISTORY_MESSAGES, 16),
     openaiApiKey: String(process.env.OPENAI_API_KEY || '').trim(),
+    openaiBaseUrl: String(process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').trim().replace(/\/+$/, ''),
     openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
     openaiTranscriptionModel: process.env.OPENAI_TRANSCRIPTION_MODEL || 'whisper-1',
     geminiApiKey: String(process.env.GEMINI_API_KEY || '').trim(),

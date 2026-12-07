@@ -208,3 +208,49 @@ test('BaileysWhatsAppClient defaults pairing code expiry to 5 minutes, passes qr
     else process.env.PAIRING_CODE_TTL_MS = prevTtl;
   }
 });
+
+test('BaileysWhatsAppClient.sendImage sends validated https images and blocks unsafe SSRF URLs', async () => {
+  const { sanitizeImageUrl } = require('../src/utils/sanitize');
+  assert.equal(sanitizeImageUrl('https://images.unsplash.com/photo-123.jpg'), 'https://images.unsplash.com/photo-123.jpg');
+  assert.equal(sanitizeImageUrl('http://example.com/pic.jpg'), null);
+  assert.equal(sanitizeImageUrl('https://localhost/secret.png'), null);
+  assert.equal(sanitizeImageUrl('https://127.0.0.1/secret.png'), null);
+  assert.equal(sanitizeImageUrl('https://169.254.169.254/latest/meta-data/'), null);
+  assert.equal(sanitizeImageUrl('https://192.168.1.10/img.jpg'), null);
+
+  const sentPayloads = [];
+  const client = new BaileysWhatsAppClient({ authDir: '.auth-test-img', pairingPhoneNumber: '' });
+  client.connected = true;
+  client.sock = {
+    async sendMessage(jid, payload) {
+      sentPayloads.push({ jid, payload });
+      return { key: { id: 'baileys.img.1' } };
+    }
+  };
+
+  const mockHttp = {
+    async get() {
+      return {
+        headers: { 'content-type': 'image/jpeg' },
+        data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+      };
+    }
+  };
+
+  const res = await client.sendImage(
+    '233241266117',
+    'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=800&q=80',
+    'Classic Sneakers — GHS 350',
+    { httpClient: mockHttp }
+  );
+  assert.equal(res.waMessageId, 'baileys.img.1');
+  assert.equal(sentPayloads.length, 1);
+  assert.ok(Buffer.isBuffer(sentPayloads[0].payload.image));
+  assert.equal(sentPayloads[0].payload.caption, 'Classic Sneakers — GHS 350');
+  assert.equal(sentPayloads[0].payload.mimetype, 'image/jpeg');
+
+  await assert.rejects(
+    () => client.sendImage('233241266117', 'http://127.0.0.1/admin.png', 'bad', { httpClient: mockHttp }),
+    /Invalid or unsafe image URL/i
+  );
+});

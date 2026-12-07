@@ -1,9 +1,10 @@
 const fs = require('fs');
 const path = require('path');
+const axios = require('axios');
 const pino = require('pino');
 const qrcode = require('qrcode-terminal');
 const { getEnv } = require('../../config/env');
-const { normalizePhone, cleanText } = require('../../utils/sanitize');
+const { normalizePhone, cleanText, sanitizeImageUrl } = require('../../utils/sanitize');
 const { logger } = require('../../utils/logger');
 const { usePostgresAuthState } = require('./pgAuthState');
 
@@ -620,6 +621,50 @@ class BaileysWhatsAppClient {
     this.pruneBotSentTracking();
     this.recentBotOutbounds.push({ jid, text: cleanBody, ts: Date.now() });
     const sent = await this.sock.sendMessage(jid, { text: cleanBody });
+    if (sent?.key?.id) {
+      this.botSentMessageIds.set(sent.key.id, Date.now());
+    }
+    return { waMessageId: sent?.key?.id || null, raw: sent };
+  }
+
+  async sendImage(toPhone, imageUrl, caption = '', { httpClient = axios } = {}) {
+    if (!this.isConfigured()) {
+      throw new Error('WhatsApp Baileys connection is not open yet');
+    }
+    const safeUrl = sanitizeImageUrl(imageUrl);
+    if (!safeUrl) {
+      throw new Error('Invalid or unsafe image URL (only public https:// URLs are allowed)');
+    }
+
+    const res = await httpClient.get(safeUrl, {
+      responseType: 'arraybuffer',
+      timeout: 12000,
+      maxContentLength: 5 * 1024 * 1024,
+      maxBodyLength: 5 * 1024 * 1024,
+      headers: { Accept: 'image/*' }
+    });
+
+    const contentType = String(res.headers?.['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (contentType && !contentType.startsWith('image/')) {
+      throw new Error(`URL did not return an image (got ${contentType})`);
+    }
+
+    const buffer = Buffer.isBuffer(res.data) ? res.data : Buffer.from(res.data);
+    if (!buffer.length || buffer.length > 5 * 1024 * 1024) {
+      throw new Error('Image payload is empty or exceeds the 5MB limit');
+    }
+
+    const jid = this.resolveJid(toPhone);
+    const cleanCaption = cleanText(caption, 1024);
+    this.pruneBotSentTracking();
+    if (cleanCaption) {
+      this.recentBotOutbounds.push({ jid, text: cleanCaption, ts: Date.now() });
+    }
+    const sent = await this.sock.sendMessage(jid, {
+      image: buffer,
+      caption: cleanCaption || undefined,
+      mimetype: contentType || 'image/jpeg'
+    });
     if (sent?.key?.id) {
       this.botSentMessageIds.set(sent.key.id, Date.now());
     }

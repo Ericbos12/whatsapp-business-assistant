@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { normalizePhone, cleanText, sanitizeStringArray, slugifyTenantId } = require('../utils/sanitize');
+const { normalizePhone, cleanText, sanitizeStringArray, slugifyTenantId, sanitizeImageUrl } = require('../utils/sanitize');
 
 function generateTenantApiKey() {
   return `bot_${crypto.randomBytes(20).toString('hex')}`;
@@ -896,6 +896,7 @@ class PostgresStore {
     price_minor,
     currency = null,
     stock_quantity = null,
+    image_url = null,
     is_active = true,
     sort_order = 50
   }) {
@@ -913,13 +914,14 @@ class PostgresStore {
       stock_quantity === null || stock_quantity === undefined || stock_quantity === ''
         ? null
         : Math.max(0, Number.parseInt(stock_quantity, 10) || 0);
+    const safeImageUrl = sanitizeImageUrl(image_url) || null;
 
     if (id) {
       const updated = await this.pool.query(
         `UPDATE products
          SET sku = $1, name = $2, description = $3, category = $4, price_minor = $5,
-             currency = $6, stock_quantity = $7, is_active = $8, sort_order = $9, updated_at = NOW()
-         WHERE id = $10 AND tenant_id = $11
+             currency = $6, stock_quantity = $7, image_url = $8, is_active = $9, sort_order = $10, updated_at = NOW()
+         WHERE id = $11 AND tenant_id = $12
          RETURNING *`,
         [
           cleanSku,
@@ -929,6 +931,7 @@ class PostgresStore {
           parsedPrice,
           resolvedCurrency,
           parsedStock,
+          safeImageUrl,
           Boolean(is_active),
           Number(sort_order) || 50,
           id,
@@ -941,9 +944,9 @@ class PostgresStore {
     const res = await this.pool.query(
       `INSERT INTO products (
          tenant_id, sku, name, description, category, price_minor, currency,
-         stock_quantity, is_active, sort_order, updated_at
+         stock_quantity, image_url, is_active, sort_order, updated_at
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW())
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
        ON CONFLICT (tenant_id, sku) DO UPDATE SET
          name = EXCLUDED.name,
          description = EXCLUDED.description,
@@ -951,6 +954,7 @@ class PostgresStore {
          price_minor = EXCLUDED.price_minor,
          currency = EXCLUDED.currency,
          stock_quantity = EXCLUDED.stock_quantity,
+         image_url = COALESCE(EXCLUDED.image_url, products.image_url),
          is_active = EXCLUDED.is_active,
          sort_order = EXCLUDED.sort_order,
          updated_at = NOW()
@@ -964,6 +968,7 @@ class PostgresStore {
         parsedPrice,
         resolvedCurrency,
         parsedStock,
+        safeImageUrl,
         Boolean(is_active),
         Number(sort_order) || 50
       ]

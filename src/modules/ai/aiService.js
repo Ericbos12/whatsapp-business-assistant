@@ -1,5 +1,6 @@
 const { getEnv } = require('../../config/env');
 const { logger } = require('../../utils/logger');
+const { sanitizeImageUrl } = require('../../utils/sanitize');
 const { buildSystemPrompt } = require('./promptBuilder');
 const { generateWithOpenAI } = require('./openaiProvider');
 const { generateWithGemini } = require('./geminiProvider');
@@ -74,6 +75,7 @@ class AIService {
   normalizeResult(raw) {
     return {
       reply: String(raw?.reply || '').trim(),
+      image_url: sanitizeImageUrl(raw?.image_url) || null,
       intent: raw?.intent || 'general',
       customer_updates: raw?.customer_updates && typeof raw.customer_updates === 'object' ? raw.customer_updates : {},
       lead_updates: raw?.lead_updates && typeof raw.lead_updates === 'object' ? raw.lead_updates : {},

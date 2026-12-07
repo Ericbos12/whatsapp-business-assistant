@@ -399,8 +399,9 @@ Rules: Be polite, reply shortly, and ask for the customer's name and location."
             <div id="catalogList" class="list"></div>
             <form id="quickProductForm" class="reply-form">
               <input id="prodName" type="text" placeholder="Item name (e.g. Jollof Rice)" required />
-              <input id="prodPrice" type="number" step="0.01" min="0" placeholder="Price (e.g. 60)" style="max-width:140px;" required />
-              <input id="prodStock" type="number" min="0" placeholder="Stock (optional)" style="max-width:140px;" />
+              <input id="prodPrice" type="number" step="0.01" min="0" placeholder="Price (e.g. 60)" style="max-width:120px;" required />
+              <input id="prodStock" type="number" min="0" placeholder="Stock" style="max-width:95px;" />
+              <input id="prodImageUrl" type="url" placeholder="Photo URL (https://... optional)" />
               <button type="submit" class="btn btn-primary">+ Add Item</button>
             </form>
           </div>

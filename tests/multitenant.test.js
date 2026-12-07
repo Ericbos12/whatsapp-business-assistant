@@ -490,7 +490,7 @@ test('One-Box custom AI demo prompt replaces stale KB, bypasses screening on "de
     assert.equal(defaultDemoRes.demoStarted, true);
     assert.match(defaultDemoRes.replies[0], /Live WhatsApp Commerce Bot Demo/i);
 
-    // 6. Mid-demo photo request stays in character even if LLM is temporarily unavailable
+    // 6. Mid-demo photo request sends an actual WhatsApp image and stays in character
     const picRes = await ctx.services.messageProcessor.processIncomingMessage({
       tenantId: 'default',
       waMessageId: 'default-custom-demo-pic-1',
@@ -500,8 +500,11 @@ test('One-Box custom AI demo prompt replaces stale KB, bypasses screening on "de
       type: 'text',
       text: '2 can i see a picture'
     });
-    assert.match(picRes.replies[0], /product photos|sample cart/i);
+    assert.match(picRes.replies[0], /sample product photo|sample cart/i);
     assert.doesNotMatch(picRes.replies[0], /Thanks for reaching out/i);
+    const imgOut = ctx.whatsappClient.sentMessages.find((m) => m.kind === 'image');
+    assert.ok(imgOut, 'Expected bot to send a real WhatsApp image message');
+    assert.match(imgOut.imageUrl, /^https:\/\/images\.unsplash\.com\//);
   } finally {
     await ctx.close();
   }

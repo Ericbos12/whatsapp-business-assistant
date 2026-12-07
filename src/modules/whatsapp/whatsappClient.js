@@ -1,6 +1,6 @@
 const axios = require('axios');
 const { getEnv } = require('../../config/env');
-const { normalizePhone, cleanText } = require('../../utils/sanitize');
+const { normalizePhone, cleanText, sanitizeImageUrl } = require('../../utils/sanitize');
 const { logger } = require('../../utils/logger');
 
 class WhatsAppClient {
@@ -77,6 +77,25 @@ class WhatsAppClient {
       text: {
         preview_url: false,
         body: cleanText(body, 4096)
+      }
+    });
+  }
+
+  async sendImage(toPhone, imageUrl, caption = '') {
+    const safeUrl = sanitizeImageUrl(imageUrl);
+    if (!safeUrl) {
+      throw new Error('Invalid or unsafe image URL (only public https:// URLs are allowed)');
+    }
+    const to = normalizePhone(toPhone);
+    const cleanCaption = cleanText(caption, 1024);
+    return this.postMessage({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'image',
+      image: {
+        link: safeUrl,
+        ...(cleanCaption ? { caption: cleanCaption } : {})
       }
     });
   }

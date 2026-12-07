@@ -20,7 +20,7 @@ async function generateWithOpenAI({ systemPrompt, historyMessages, userMessage, 
   messages.push({ role: 'user', content: userMessage });
 
   const res = await httpClient.post(
-    'https://api.openai.com/v1/chat/completions',
+    `${env.openaiBaseUrl}/chat/completions`,
     {
       model: env.openaiModel,
       temperature: 0.4,
