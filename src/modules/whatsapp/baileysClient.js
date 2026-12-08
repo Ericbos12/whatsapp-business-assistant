@@ -268,6 +268,24 @@ class BaileysWhatsAppClient {
     return Boolean(this.sock && this.connected);
   }
 
+  /**
+   * Waits briefly for an active reconnect/handshake to finish so replies aren't dropped
+   * during a 2-4 second WhatsApp Web reconnect hiccup.
+   */
+  async waitUntilReady(timeoutMs = 8000) {
+    if (this.isConfigured()) return true;
+    if (this.stopping || this.connectionState === 'logged_out' || this.connectionState === 'disconnected') {
+      return false;
+    }
+    const deadline = Date.now() + Math.max(500, timeoutMs);
+    while (Date.now() < deadline) {
+      if (this.isConfigured()) return true;
+      if (this.stopping || this.connectionState === 'logged_out') return false;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return this.isConfigured();
+  }
+
   getConnectedPhone() {
     const rawId = this.sock?.user?.id || '';
     return normalizePhone(rawId.split(':')[0].split('@')[0]) || null;

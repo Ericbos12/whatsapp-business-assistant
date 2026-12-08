@@ -212,7 +212,11 @@ class MessageProcessor {
       ? await this.resolveClientForTenant(tenant)
       : this.getClientForTenant(tenantId);
 
-    if (client?.isConfigured()) {
+    const isReady =
+      client?.isConfigured() ||
+      (typeof client?.waitUntilReady === 'function' && (await client.waitUntilReady(8000)));
+
+    if (isReady) {
       try {
         const mediaMatch =
           typeof imageUrl === 'string'

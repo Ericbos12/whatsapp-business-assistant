@@ -602,9 +602,15 @@
       const bubble = document.createElement('div');
       const cls = m.sender_type === 'human_admin' ? 'human_admin' : m.direction;
       bubble.className = `bubble ${cls}`;
+      const statusNote =
+        m.direction === 'outbound' && m.delivery_status && m.delivery_status !== 'sent'
+          ? ` • ⚠️ Not sent on WhatsApp (${m.delivery_status})`
+          : m.message_type === 'image'
+            ? ' • 📷 Photo'
+            : '';
       bubble.innerHTML = `
         <div>${escapeHtml(m.content)}</div>
-        <span class="bubble-meta">${escapeHtml(m.sender_type)} • ${escapeHtml(new Date(m.created_at).toLocaleString())}</span>
+        <span class="bubble-meta">${escapeHtml(m.sender_type)} • ${escapeHtml(new Date(m.created_at).toLocaleString())}${escapeHtml(statusNote)}</span>
       `;
       els.messageThread.appendChild(bubble);
     }
