@@ -130,6 +130,19 @@ class MessageProcessor {
     this.mediaService = mediaService;
     this.orderService = orderService;
     this.settlementEvaluator = settlementEvaluator;
+    this.conversationQueues = new Map();
+  }
+
+  enqueueForContact(key, fn) {
+    const prev = this.conversationQueues.get(key) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    const cleanup = next.finally(() => {
+      if (this.conversationQueues.get(key) === cleanup) {
+        this.conversationQueues.delete(key);
+      }
+    });
+    this.conversationQueues.set(key, cleanup);
+    return next;
   }
 
   getClientForTenant(tenantId = 'default') {
@@ -201,7 +214,35 @@ class MessageProcessor {
 
     if (client?.isConfigured()) {
       try {
-        if (imageUrl && typeof client.sendImage === 'function') {
+        const mediaMatch =
+          typeof imageUrl === 'string'
+            ? imageUrl.match(/^\/media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)
+            : null;
+        if (mediaMatch && typeof this.db.getMediaById === 'function') {
+          const mediaItem = await this.db.getMediaById(mediaMatch[1], tenantId);
+          if (mediaItem && mediaItem.data_base64) {
+            if (typeof client.sendImageBuffer === 'function') {
+              sendResult = await client.sendImageBuffer(
+                to,
+                Buffer.from(mediaItem.data_base64, 'base64'),
+                mediaItem.mime_type,
+                text
+              );
+              sentAsImage = true;
+            } else if (typeof client.sendImage === 'function') {
+              const env = getEnv();
+              const resolvedUrl = env.publicBaseUrl
+                ? `${env.publicBaseUrl}/media/${mediaItem.id}`
+                : `/media/${mediaItem.id}`;
+              sendResult = await client.sendImage(to, resolvedUrl, text);
+              sentAsImage = true;
+            } else {
+              sendResult = await client.sendText(to, text);
+            }
+          } else {
+            sendResult = await client.sendText(to, text);
+          }
+        } else if (imageUrl && typeof client.sendImage === 'function') {
           sendResult = await client.sendImage(to, imageUrl, text);
           sentAsImage = true;
         } else if (interactiveMode === 'purpose_screening') {
@@ -271,8 +312,17 @@ class MessageProcessor {
 
   /**
    * Main message processing pipeline for an incoming normalized WhatsApp message.
+   * Serialized per (tenantId, sender) so rapid back-to-back messages never race each other.
    */
   async processIncomingMessage(incoming) {
+    const tenantKey = incoming?.tenantId || 'default';
+    const senderKey = incoming?.waId || incoming?.from || 'unknown';
+    return this.enqueueForContact(`${tenantKey}:${senderKey}`, () =>
+      this._processIncomingMessageSerialized(incoming)
+    );
+  }
+
+  async _processIncomingMessageSerialized(incoming) {
     const env = getEnv();
     const tenantId = incoming.tenantId || 'default';
     const tenant = (typeof this.db.getTenantById === 'function'
@@ -368,16 +418,17 @@ class MessageProcessor {
 
     // 6b. Interactive DEMO fast-track (bypasses personal screening & unpauses existing chats)
     const customBrainDemo = hasCustomBrainDemoPrompt(tenant);
+    const demoTriggerOnly = Boolean(tenant.demo_trigger_only);
     let customDemoTriggered = false;
-    if (isDemoTrigger(effectiveText) && (hasDemoMode(tenant) || customBrainDemo)) {
+    if (isDemoTrigger(effectiveText) && (hasDemoMode(tenant) || customBrainDemo || demoTriggerOnly)) {
       conversation =
         (await this.db.updateConversation(conversation.id, {
           automation_paused: false,
           status: 'open',
           handover_requested: false,
           welcome_sent_at: new Date().toISOString(),
-          purpose_status: 'business',
-          summary: customBrainDemo
+          purpose_status: demoTriggerOnly ? 'demo' : 'business',
+          summary: customBrainDemo || demoTriggerOnly
             ? 'Contact triggered custom Interactive Live Demo prompt'
             : 'Contact triggered Interactive Live WhatsApp Bot Demo via flyer'
         })) || conversation;
@@ -386,7 +437,7 @@ class MessageProcessor {
         await this.db.resolveConversationHandoverEvents(conversation.id);
       }
 
-      if (customBrainDemo) {
+      if (customBrainDemo || demoTriggerOnly) {
         // Let the AI execute the owner's exact custom demo prompt from brain_text right away
         sendWelcome = false;
         customDemoTriggered = true;
@@ -419,6 +470,21 @@ class MessageProcessor {
           replies: [demoOut.saved.content]
         };
       }
+    }
+
+    // 6c. Demo Trigger-Only guard: stay 100% silent for friends, family & normal chats until they send "demo"
+    if (demoTriggerOnly && conversation.purpose_status !== 'demo') {
+      logger.info(
+        { tenantId: tenant.id, conversationId: conversation.id },
+        'Demo Trigger-Only mode active; staying silent until contact sends "demo"'
+      );
+      return {
+        duplicate: false,
+        ignored: true,
+        reason: 'awaiting_demo_trigger',
+        conversationId: conversation.id,
+        replies: []
+      };
     }
 
     if (conversation.automation_paused) {
@@ -772,7 +838,7 @@ class MessageProcessor {
 
     // 10. Generate grounded AI response with full per-user memory & tenant knowledge base
     try {
-      const [recentMessages, knowledgeBase, products, activeOrder] = await Promise.all([
+      const [recentMessages, knowledgeBase, products, activeOrder, mediaItems] = await Promise.all([
         this.db.getRecentMessages(conversation.id, env.aiMaxHistoryMessages),
         this.db.listKnowledgeBase({ tenantId: tenant.id, activeOnly: true }),
         tenant.commerce_enabled && typeof this.db.listProducts === 'function'
@@ -780,7 +846,10 @@ class MessageProcessor {
           : Promise.resolve([]),
         tenant.commerce_enabled && typeof this.db.getActiveOrderForConversation === 'function'
           ? this.db.getActiveOrderForConversation(conversation.id, tenant.id)
-          : Promise.resolve(null)
+          : Promise.resolve(null),
+        typeof this.db.listMedia === 'function'
+          ? this.db.listMedia({ tenantId: tenant.id })
+          : Promise.resolve([])
       ]);
 
       // Exclude the just-saved inbound message from history so it isn't duplicated
@@ -799,7 +868,8 @@ class MessageProcessor {
         conversation,
         knowledgeBase,
         products,
-        activeOrder
+        activeOrder,
+        mediaItems
       });
 
       // Persist extracted customer info

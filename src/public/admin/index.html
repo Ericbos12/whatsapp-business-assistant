@@ -149,6 +149,11 @@ Rules: Be polite, reply shortly, and ask for the customer's name and location."
                 Ask first-time contacts "For Business or Something Else?" (good for your personal number)
               </label>
 
+              <label class="checkbox-label">
+                <input id="trainDemoTriggerOnly" type="checkbox" />
+                🎯 Only reply after a contact sends "demo" (stays 100% silent for friends, family &amp; normal personal chats)
+              </label>
+
               <div class="inline-actions">
                 <button id="trainSubmitBtn" type="submit" class="btn btn-primary btn-big">✨ Save &amp; Auto-Build Bot</button>
                 <button id="deleteBotBtn" type="button" class="btn btn-danger btn-sm hidden" style="margin-left:auto;">Delete This Number</button>
@@ -177,6 +182,23 @@ Rules: Be polite, reply shortly, and ask for the customer's name and location."
                 </form>
               </div>
             </details>
+          </div>
+
+          <!-- Uploaded Product Photos (JPEG / PNG — no links needed!) -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>📷 Product Photos (Upload JPEG or PNG)</h3>
+                <p class="muted">Upload real photos directly from your phone or laptop. When a customer asks to see a picture on WhatsApp, the AI sends the matching photo automatically.</p>
+              </div>
+              <span id="mediaCountBadge" class="badge">0 photos</span>
+            </div>
+            <form id="mediaUploadForm" class="reply-form">
+              <input id="mediaLabelInput" type="text" placeholder="Item name (e.g. Classic Sneakers)" required />
+              <input id="mediaFileInput" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" class="file-input" required />
+              <button id="mediaUploadBtn" type="submit" class="btn btn-primary">⬆ Upload Photo</button>
+            </form>
+            <div id="mediaGrid" class="media-grid"></div>
           </div>
         </section>
 
@@ -401,7 +423,7 @@ Rules: Be polite, reply shortly, and ask for the customer's name and location."
               <input id="prodName" type="text" placeholder="Item name (e.g. Jollof Rice)" required />
               <input id="prodPrice" type="number" step="0.01" min="0" placeholder="Price (e.g. 60)" style="max-width:120px;" required />
               <input id="prodStock" type="number" min="0" placeholder="Stock" style="max-width:95px;" />
-              <input id="prodImageUrl" type="url" placeholder="Photo URL (https://... optional)" />
+              <input id="prodImageFile" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" class="file-input" title="Optional JPEG/PNG photo" />
               <button type="submit" class="btn btn-primary">+ Add Item</button>
             </form>
           </div>

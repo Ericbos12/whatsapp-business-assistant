@@ -251,6 +251,29 @@ function buildRequirementsSummary(lead, customer, knowledgeBase = []) {
   return parts.join('\n');
 }
 
+function pickUploadedMedia(mediaItems = [], contextText = '') {
+  if (!Array.isArray(mediaItems) || mediaItems.length === 0) return null;
+  const words = String(contextText || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+  let best = null;
+  let bestScore = 0;
+  for (const m of mediaItems) {
+    const label = String(m.label || '').toLowerCase();
+    let score = 0;
+    for (const w of words) {
+      if (label.includes(w)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = m;
+    }
+  }
+  return best || mediaItems[0];
+}
+
 function generateClientTenantFallback({
   tenant,
   userMessage,
@@ -258,7 +281,8 @@ function generateClientTenantFallback({
   customer = {},
   lead = null,
   conversation = {},
-  knowledgeBase = []
+  knowledgeBase = [],
+  mediaItems = []
 }) {
   const text = String(userMessage || '').trim();
   const lower = text.toLowerCase();
@@ -400,11 +424,14 @@ function generateClientTenantFallback({
       );
     if (inActiveDemo) {
       if (/\b(pic|pics|picture|pictures|photo|photos|image|images|see it|show me|look like)\b/i.test(lower)) {
-        const sampleImage = pickDemoSampleImage(`${text} ${conversation?.summary || ''} ${lastOut}`);
+        const uploaded = pickUploadedMedia(mediaItems, `${text} ${conversation?.summary || ''} ${lastOut}`);
+        const sampleImage = uploaded ? uploaded.url : pickDemoSampleImage(`${text} ${conversation?.summary || ''} ${lastOut}`);
+        const photoCaption = uploaded
+          ? `📸 Here's a photo of *${uploaded.label}*!\n\nWould you like to *add this item to your cart*, ask about delivery, or see another item?`
+          : `📸 Here's a sample product photo from the demo store!\n\n` +
+            `In your live WhatsApp store, customers see your real product photos and can order or pay right inside chat. Would you like to *add this item to your sample cart*, ask about delivery, or reply *"I want one"* to build this for your own business?`;
         return {
-          reply:
-            `📸 Here's a sample product photo from the demo store!\n\n` +
-            `In your live WhatsApp store, customers see your real product photos and can order or pay right inside chat. Would you like to *add this item to your sample cart*, ask about delivery, or reply *"I want one"* to build this for your own business?`,
+          reply: photoCaption,
           image_url: sampleImage,
           intent: 'order',
           customer_updates: customerUpdates,
@@ -472,6 +499,27 @@ function generateClientTenantFallback({
       handover_reason: null,
       show_service_list: false,
       conversation_summary: lead?.summary || 'Customer thanked the assistant.',
+      provider: 'fallback'
+    };
+  }
+
+  // 3b. Uploaded product photo request for non-demo business bots
+  if (
+    Array.isArray(mediaItems) &&
+    mediaItems.length > 0 &&
+    /\b(pic|pics|picture|pictures|photo|photos|image|images|see it|show me)\b/i.test(lower)
+  ) {
+    const uploaded = pickUploadedMedia(mediaItems, `${text} ${lastOut}`);
+    return {
+      reply: `📸 Here's a photo of *${uploaded.label}*! Would you like more details or to place an order?`,
+      image_url: uploaded.url,
+      intent: 'services',
+      customer_updates: customerUpdates,
+      lead_updates: {},
+      needs_handover: false,
+      handover_reason: null,
+      show_service_list: false,
+      conversation_summary: `Sent product photo for ${uploaded.label}.`,
       provider: 'fallback'
     };
   }
@@ -547,10 +595,10 @@ function generateClientTenantFallback({
   };
 }
 
-function generateFallbackResponse({ tenant = null, userMessage, historyMessages = [], customer = {}, lead = null, conversation = {}, knowledgeBase = [] }) {
+function generateFallbackResponse({ tenant = null, userMessage, historyMessages = [], customer = {}, lead = null, conversation = {}, knowledgeBase = [], mediaItems = [] }) {
   const hasCustomBrain = Boolean(tenant?.brain_text && String(tenant.brain_text).trim());
   if ((tenant && tenant.id && tenant.id !== 'default') || hasCustomBrain) {
-    return generateClientTenantFallback({ tenant, userMessage, historyMessages, customer, lead, conversation, knowledgeBase });
+    return generateClientTenantFallback({ tenant, userMessage, historyMessages, customer, lead, conversation, knowledgeBase, mediaItems });
   }
 
   let text = String(userMessage || '').trim();

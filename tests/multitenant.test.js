@@ -509,3 +509,117 @@ test('One-Box custom AI demo prompt replaces stale KB, bypasses screening on "de
     await ctx.close();
   }
 });
+
+test('Direct JPEG/PNG upload sends uploaded photo on WhatsApp and Demo Trigger-Only stays silent for friends/family', async () => {
+  const ctx = await startTestServer();
+  const masterHeaders = {
+    'X-Admin-Key': 'test_admin_key_123',
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    // 1. Upload a valid 1x1 PNG file (no external URL!)
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=';
+    const uploadRes = await fetch(`${ctx.baseUrl}/api/admin/media`, {
+      method: 'POST',
+      headers: { ...masterHeaders, 'X-Tenant-Id': 'default' },
+      body: JSON.stringify({
+        label: 'Classic Red Sneakers',
+        dataUrl: `data:image/png;base64,${tinyPngBase64}`
+      })
+    });
+    assert.equal(uploadRes.status, 201);
+    const { media } = await uploadRes.json();
+    assert.equal(media.mime_type, 'image/png');
+    assert.match(media.url, /^\/media\/[0-9a-f-]+$/i);
+
+    // Reject non-image spoofed payload
+    const badRes = await fetch(`${ctx.baseUrl}/api/admin/media`, {
+      method: 'POST',
+      headers: { ...masterHeaders, 'X-Tenant-Id': 'default' },
+      body: JSON.stringify({
+        label: 'Fake SVG',
+        dataUrl: `data:image/png;base64,${Buffer.from('<svg></svg>').toString('base64')}`
+      })
+    });
+    assert.equal(badRes.status, 400);
+
+    // Served cleanly with image/png and nosniff
+    const fetchMedia = await fetch(`${ctx.baseUrl}${media.url}`);
+    assert.equal(fetchMedia.status, 200);
+    assert.equal(fetchMedia.headers.get('content-type'), 'image/png');
+    assert.equal(fetchMedia.headers.get('x-content-type-options'), 'nosniff');
+
+    // 2. Enable Demo Trigger-Only mode on default bot
+    const trainRes = await fetch(`${ctx.baseUrl}/api/admin/train-bot`, {
+      method: 'POST',
+      headers: { ...masterHeaders, 'X-Tenant-Id': 'default' },
+      body: JSON.stringify({
+        brain_text: 'You are an AI WhatsApp commerce bot running an interactive live demo. Trigger: "demo".',
+        name: 'Software Engineering & AI Solutions',
+        owner_name: 'Eric',
+        purpose_screening_enabled: true,
+        demo_trigger_only: true
+      })
+    });
+    assert.equal(trainRes.status, 200);
+    assert.equal((await trainRes.json()).tenant.demo_trigger_only, true);
+
+    // 3. Friends & family ("Yooo", "Call me") stay 100% SILENT!
+    const friend1 = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'friend-yooo-1',
+      from: '233240001111',
+      waId: '233240001111',
+      senderName: 'Biology',
+      type: 'text',
+      text: 'Yooo'
+    });
+    assert.equal(friend1.ignored, true);
+    assert.equal(friend1.replies.length, 0);
+
+    const friend2 = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'friend-call-2',
+      from: '233240001111',
+      waId: '233240001111',
+      senderName: 'Biology',
+      type: 'text',
+      text: 'Call me'
+    });
+    assert.equal(friend2.ignored, true);
+    assert.equal(friend2.replies.length, 0);
+
+    // 4. Prospect who actually sends "demo" activates the demo and receives the uploaded PNG photo!
+    const demoStart = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'prospect-demo-1',
+      from: '233240002222',
+      waId: '233240002222',
+      senderName: 'Prospect',
+      type: 'text',
+      text: 'demo'
+    });
+    assert.equal(demoStart.demoStarted, true);
+    assert.equal(demoStart.purposeStatus, 'demo');
+
+    const askPic = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'prospect-pic-2',
+      from: '233240002222',
+      waId: '233240002222',
+      senderName: 'Prospect',
+      type: 'text',
+      text: 'can I see a picture of the sneakers?'
+    });
+    assert.match(askPic.replies[0], /Classic Red Sneakers/i);
+    const uploadedImgSent = ctx.whatsappClient.sentMessages.find(
+      (m) => m.kind === 'image' && m.to === '233240002222'
+    );
+    assert.ok(uploadedImgSent, 'Expected uploaded PNG photo to be sent on WhatsApp');
+    assert.ok(uploadedImgSent.imageUrl.endsWith(media.url));
+  } finally {
+    await ctx.close();
+  }
+});

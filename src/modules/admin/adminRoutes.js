@@ -1,6 +1,6 @@
 const express = require('express');
 const { createAdminAuthMiddleware } = require('../../middleware/adminAuth');
-const { cleanText } = require('../../utils/sanitize');
+const { cleanText, parseUploadedImageData } = require('../../utils/sanitize');
 const { getEnv } = require('../../config/env');
 const { generateBotSetup } = require('../ai/botSetupGenerator');
 
@@ -201,6 +201,7 @@ function createAdminRouter({
         system_instructions: systemInstructions,
         brain_text: body.brain_text || brief || null,
         purpose_screening_enabled: Boolean(body.purpose_screening_enabled),
+        demo_trigger_only: Boolean(body.demo_trigger_only),
         whatsapp_provider: body.whatsapp_provider || 'inherit',
         meta_phone_number_id: body.meta_phone_number_id || null,
         meta_waba_id: body.meta_waba_id || null,
@@ -364,6 +365,7 @@ function createAdminRouter({
         system_instructions: body.system_instructions,
         brain_text: body.brain_text,
         purpose_screening_enabled: body.purpose_screening_enabled,
+        demo_trigger_only: body.demo_trigger_only,
         whatsapp_provider: body.whatsapp_provider,
         meta_phone_number_id: body.meta_phone_number_id,
         meta_waba_id: body.meta_waba_id,
@@ -434,6 +436,10 @@ function createAdminRouter({
         body.purpose_screening_enabled !== undefined
           ? Boolean(body.purpose_screening_enabled)
           : Boolean(existing.purpose_screening_enabled);
+      const nextDemoTriggerOnly =
+        body.demo_trigger_only !== undefined
+          ? Boolean(body.demo_trigger_only)
+          : Boolean(existing.demo_trigger_only);
 
       const gen = await generateBotSetup({
         name: nextName,
@@ -450,7 +456,8 @@ function createAdminRouter({
         welcome_message: gen.generated.welcome_message,
         system_instructions: gen.generated.system_instructions,
         brain_text: brainText,
-        purpose_screening_enabled: nextScreening
+        purpose_screening_enabled: nextScreening,
+        demo_trigger_only: nextDemoTriggerOnly
       });
 
       const validCategories = new Set(['service', 'pricing', 'faq', 'policy', 'business_info']);
@@ -978,6 +985,54 @@ function createAdminRouter({
       const tenantId = resolveTenantId(req);
       const deleted = await db.deleteProduct(req.params.id, tenantId);
       if (!deleted) return res.status(404).json({ error: 'Product not found' });
+      res.json({ deleted: true, id: req.params.id });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Uploaded Bot Photos (JPEG / PNG, strictly scoped per Client Bot) ---
+
+  router.get('/media', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      const items = typeof db.listMedia === 'function' ? await db.listMedia({ tenantId }) : [];
+      res.json({ tenantId, media: items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/media', async (req, res) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      if (typeof db.createMedia !== 'function') {
+        return res.status(400).json({ error: 'Media storage is unavailable' });
+      }
+      const body = req.body || {};
+      const label = cleanText(body.label || body.name || 'Product Photo', 120) || 'Product Photo';
+      const parsed = parseUploadedImageData(body.dataUrl || body.data_base64 || body.image);
+      const media = await db.createMedia({
+        tenantId,
+        label,
+        mimeType: parsed.mimeType,
+        sizeBytes: parsed.sizeBytes,
+        dataBase64: parsed.base64
+      });
+      res.status(201).json({ media });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.delete('/media/:id', async (req, res, next) => {
+    try {
+      const tenantId = resolveTenantId(req);
+      if (typeof db.deleteMedia !== 'function') {
+        return res.status(404).json({ error: 'Media item not found' });
+      }
+      const deleted = await db.deleteMedia(req.params.id, tenantId);
+      if (!deleted) return res.status(404).json({ error: 'Media item not found' });
       res.json({ deleted: true, id: req.params.id });
     } catch (err) {
       next(err);

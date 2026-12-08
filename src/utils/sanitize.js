@@ -75,6 +75,10 @@ function slugifyTenantId(input) {
 function sanitizeImageUrl(input) {
   const raw = cleanText(input, 1000);
   if (!raw) return null;
+  // Allow internal uploaded media references (/media/<uuid>)
+  if (/^\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) {
+    return raw;
+  }
   let parsed;
   try {
     parsed = new URL(raw);
@@ -105,6 +109,54 @@ function sanitizeImageUrl(input) {
   return parsed.toString();
 }
 
+/**
+ * Validates a base64-encoded JPEG or PNG upload by inspecting magic bytes (not trusting MIME headers alone).
+ * Returns { buffer, mimeType, base64, sizeBytes } or throws a descriptive Error.
+ */
+function parseUploadedImageData(dataUrlOrBase64, maxBytes = 1500000) {
+  const raw = String(dataUrlOrBase64 || '').trim();
+  if (!raw) {
+    throw new Error('Image data is required');
+  }
+  const match = raw.match(/^data:(image\/(?:jpeg|jpg|png));base64,([A-Za-z0-9+/=\s]+)$/i);
+  const base64Clean = (match ? match[2] : raw).replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/=]+$/.test(base64Clean)) {
+    throw new Error('Invalid image encoding; please upload a valid JPEG or PNG file');
+  }
+  const buffer = Buffer.from(base64Clean, 'base64');
+  if (!buffer.length) {
+    throw new Error('Uploaded image file is empty');
+  }
+  if (buffer.length > maxBytes) {
+    throw new Error(`Image is too large (max ${(maxBytes / (1024 * 1024)).toFixed(1)} MB)`);
+  }
+
+  // Inspect magic bytes strictly (JPEG: FF D8 FF, PNG: 89 50 4E 47 0D 0A 1A 0A)
+  const isJpeg = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isPng =
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a;
+
+  if (!isJpeg && !isPng) {
+    throw new Error('Only JPEG (.jpg/.jpeg) and PNG (.png) images are supported');
+  }
+
+  const mimeType = isPng ? 'image/png' : 'image/jpeg';
+  return {
+    buffer,
+    mimeType,
+    base64: buffer.toString('base64'),
+    sizeBytes: buffer.length
+  };
+}
+
 module.exports = {
   normalizePhone,
   cleanText,
@@ -112,5 +164,6 @@ module.exports = {
   isValidEmail,
   safeJsonParse,
   slugifyTenantId,
-  sanitizeImageUrl
+  sanitizeImageUrl,
+  parseUploadedImageData
 };

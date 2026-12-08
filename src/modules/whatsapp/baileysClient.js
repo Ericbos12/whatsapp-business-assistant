@@ -654,6 +654,17 @@ class BaileysWhatsAppClient {
       throw new Error('Image payload is empty or exceeds the 5MB limit');
     }
 
+    return this.sendImageBuffer(toPhone, buffer, contentType || 'image/jpeg', caption);
+  }
+
+  async sendImageBuffer(toPhone, buffer, mimeType = 'image/jpeg', caption = '') {
+    if (!this.isConfigured()) {
+      throw new Error('WhatsApp Baileys connection is not open yet');
+    }
+    if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > 5 * 1024 * 1024) {
+      throw new Error('Image buffer is empty or exceeds the 5MB limit');
+    }
+
     const jid = this.resolveJid(toPhone);
     const cleanCaption = cleanText(caption, 1024);
     this.pruneBotSentTracking();
@@ -663,7 +674,7 @@ class BaileysWhatsAppClient {
     const sent = await this.sock.sendMessage(jid, {
       image: buffer,
       caption: cleanCaption || undefined,
-      mimetype: contentType || 'image/jpeg'
+      mimetype: mimeType || 'image/jpeg'
     });
     if (sent?.key?.id) {
       this.botSentMessageIds.set(sent.key.id, Date.now());

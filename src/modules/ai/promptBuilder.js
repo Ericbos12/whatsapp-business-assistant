@@ -87,6 +87,7 @@ function buildClientTenantPrompt({
   knowledgeBase = [],
   products = [],
   activeOrder = null,
+  mediaItems = [],
   customer = {},
   lead = null,
   conversation = {}
@@ -116,11 +117,22 @@ function buildClientTenantPrompt({
   const isDemoTenant =
     /\bdemo\b/i.test(String(tenant.brain_text || '')) ||
     /\[DEMO_MODE\]/i.test(String(tenant.system_instructions || ''));
-  const demoPhotoSection = isDemoTenant
-    ? `\nWHATSAPP PHOTO SENDING (SAMPLE DEMO PRODUCT PHOTOS):\n- You CAN send real WhatsApp images! Whenever a customer asks to see a picture/photo of an item (or when showcasing a product), set "image_url" in your JSON to a matching https:// URL from the Live Product Catalog, Owner Instructions, or these verified sample demo photos:\n${Object.entries(DEMO_SAMPLE_IMAGES)
-        .map(([label, url]) => `  - ${label}: ${url}`)
-        .join('\n')}\n- NEVER invent or guess an image URL—only use an exact https:// URL listed here, in the catalog, or in the Owner's Instructions. Leave "image_url": null when sending normal text replies.\n`
-    : `\nWHATSAPP PHOTO SENDING:\n- If the customer asks to see a picture/photo of a product that has a [Photo URL: https://...] in the Live Product Catalog or Owner Instructions, set "image_url" to that exact URL so WhatsApp sends the real photo with your reply as the caption. Otherwise set "image_url": null. NEVER invent an image URL.\n`;
+  const uploadedPhotosList = Array.isArray(mediaItems) && mediaItems.length > 0
+    ? mediaItems.slice(0, 30).map((m) => `  - ${m.label}: ${m.url}`).join('\n')
+    : '';
+  const demoPhotoSection = uploadedPhotosList
+    ? `\nUPLOADED PRODUCT PHOTOS FOR THIS BUSINESS (HIGHEST PRIORITY — USE THESE EXACT /media/... PATHS):\n- You CAN send real WhatsApp images! Whenever a customer asks to see a picture/photo of an item (or when showcasing a product), set "image_url" in your JSON to the exact matching path below (or a [Photo URL: ...] from the Live Product Catalog):\n${uploadedPhotosList}${
+        isDemoTenant
+          ? `\n- Additional sample demo photos (only if none of the uploaded photos above match):\n${Object.entries(DEMO_SAMPLE_IMAGES)
+              .map(([label, url]) => `  - ${label}: ${url}`)
+              .join('\n')}`
+          : ''
+      }\n- NEVER invent or guess an image URL—only use an exact /media/... path or https:// URL listed here or in the catalog. Leave "image_url": null when sending normal text replies.\n`
+    : isDemoTenant
+      ? `\nWHATSAPP PHOTO SENDING (SAMPLE DEMO PRODUCT PHOTOS):\n- You CAN send real WhatsApp images! Whenever a customer asks to see a picture/photo of an item (or when showcasing a product), set "image_url" in your JSON to a matching https:// URL from the Live Product Catalog, Owner Instructions, or these verified sample demo photos:\n${Object.entries(DEMO_SAMPLE_IMAGES)
+          .map(([label, url]) => `  - ${label}: ${url}`)
+          .join('\n')}\n- NEVER invent or guess an image URL—only use an exact https:// URL listed here, in the catalog, or in the Owner's Instructions. Leave "image_url": null when sending normal text replies.\n`
+      : `\nWHATSAPP PHOTO SENDING:\n- If the customer asks to see a picture/photo of a product that has a [Photo URL: ...] in the Live Product Catalog or Owner Instructions, set "image_url" to that exact value so WhatsApp sends the real photo with your reply as the caption. Otherwise set "image_url": null. NEVER invent an image URL.\n`;
 
   return `You are the official AI-powered WhatsApp Business Assistant for ${businessName} (${botRole}), supporting ${ownerName}.
 ${ownerBrainSection}${customInstructions}${demoPhotoSection}
@@ -191,13 +203,14 @@ function buildSystemPrompt({
   knowledgeBase = [],
   products = [],
   activeOrder = null,
+  mediaItems = [],
   customer = {},
   lead = null,
   conversation = {}
 }) {
   const hasCustomBrain = Boolean(tenant?.brain_text && String(tenant.brain_text).trim());
   if ((tenant && tenant.id && tenant.id !== 'default') || hasCustomBrain) {
-    return buildClientTenantPrompt({ tenant, knowledgeBase, products, activeOrder, customer, lead, conversation });
+    return buildClientTenantPrompt({ tenant, knowledgeBase, products, activeOrder, mediaItems, customer, lead, conversation });
   }
 
   const extraInstructions = tenant?.system_instructions

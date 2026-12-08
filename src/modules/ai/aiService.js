@@ -26,7 +26,8 @@ class AIService {
     conversation = {},
     knowledgeBase = [],
     products = [],
-    activeOrder = null
+    activeOrder = null,
+    mediaItems = []
   }) {
     const env = getEnv();
     const systemPrompt = buildSystemPrompt({
@@ -34,6 +35,7 @@ class AIService {
       knowledgeBase,
       products,
       activeOrder,
+      mediaItems,
       customer,
       lead,
       conversation
@@ -67,7 +69,8 @@ class AIService {
       customer,
       lead,
       conversation,
-      knowledgeBase
+      knowledgeBase,
+      mediaItems
     });
     return this.normalizeResult(fallbackRes);
   }

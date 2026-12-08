@@ -58,6 +58,7 @@ class MemoryStore {
     this.orders = new Map(); // keyed by order.id
     this.orderItems = new Map(); // keyed by orderId -> array of items
     this.paymentEvents = new Map(); // keyed by provider_event_id
+    this.media = new Map(); // keyed by media.id
     this.settings = new Map([
       ['global_automation_paused', false],
       ['business_name', 'Software Engineering & AI Solutions'],
@@ -78,6 +79,7 @@ class MemoryStore {
       system_instructions: null,
       brain_text: null,
       purpose_screening_enabled: true,
+      demo_trigger_only: false,
       automation_paused: false,
       whatsapp_provider: 'inherit',
       meta_phone_number_id: null,
@@ -164,6 +166,7 @@ class MemoryStore {
     system_instructions = null,
     brain_text = null,
     purpose_screening_enabled = false,
+    demo_trigger_only = false,
     whatsapp_provider = 'inherit',
     meta_phone_number_id = null,
     meta_waba_id = null,
@@ -216,6 +219,7 @@ class MemoryStore {
       system_instructions: cleanText(system_instructions, 8000) || null,
       brain_text: cleanText(brain_text, 24000) || null,
       purpose_screening_enabled: Boolean(purpose_screening_enabled),
+      demo_trigger_only: Boolean(demo_trigger_only),
       automation_paused: false,
       whatsapp_provider: normalizeWhatsappProvider(whatsapp_provider, 'inherit'),
       meta_phone_number_id: cleanMetaPhoneId,
@@ -276,6 +280,9 @@ class MemoryStore {
     }
     if (patch.purpose_screening_enabled !== undefined) {
       tenant.purpose_screening_enabled = Boolean(patch.purpose_screening_enabled);
+    }
+    if (patch.demo_trigger_only !== undefined) {
+      tenant.demo_trigger_only = Boolean(patch.demo_trigger_only);
     }
     if (patch.automation_paused !== undefined) {
       tenant.automation_paused = Boolean(patch.automation_paused);
@@ -371,6 +378,9 @@ class MemoryStore {
     }
     for (const [id, ev] of this.paymentEvents.entries()) {
       if (ev.tenant_id === tenantId) this.paymentEvents.delete(id);
+    }
+    for (const [id, media] of this.media.entries()) {
+      if (media.tenant_id === tenantId) this.media.delete(id);
     }
     return true;
   }
@@ -902,6 +912,62 @@ class MemoryStore {
     if (tenantId && existing.tenant_id !== tenantId) return false;
     this.products.delete(productId);
     return true;
+  }
+
+  // --- Uploaded Bot Media (JPEG / PNG) ---
+
+  async createMedia({ tenantId = 'default', label, mimeType, sizeBytes, dataBase64 }) {
+    const tid = tenantId || 'default';
+    const cleanLabel = cleanText(label, 120) || 'Product Photo';
+    const item = {
+      id: crypto.randomUUID(),
+      tenant_id: tid,
+      label: cleanLabel,
+      mime_type: mimeType,
+      size_bytes: Number(sizeBytes) || 0,
+      data_base64: String(dataBase64 || ''),
+      created_at: new Date().toISOString()
+    };
+    this.media.set(item.id, item);
+    return {
+      id: item.id,
+      tenant_id: item.tenant_id,
+      label: item.label,
+      mime_type: item.mime_type,
+      size_bytes: item.size_bytes,
+      url: `/media/${item.id}`,
+      created_at: item.created_at
+    };
+  }
+
+  async listMedia({ tenantId = 'default' } = {}) {
+    const tid = tenantId || 'default';
+    return Array.from(this.media.values())
+      .filter((m) => m.tenant_id === tid)
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+      .map((m) => ({
+        id: m.id,
+        tenant_id: m.tenant_id,
+        label: m.label,
+        mime_type: m.mime_type,
+        size_bytes: m.size_bytes,
+        url: `/media/${m.id}`,
+        created_at: m.created_at
+      }));
+  }
+
+  async getMediaById(mediaId, tenantId = null) {
+    const item = this.media.get(mediaId);
+    if (!item) return null;
+    if (tenantId && item.tenant_id !== tenantId) return null;
+    return { ...item, url: `/media/${item.id}` };
+  }
+
+  async deleteMedia(mediaId, tenantId = null) {
+    const item = this.media.get(mediaId);
+    if (!item) return false;
+    if (tenantId && item.tenant_id !== tenantId) return false;
+    return this.media.delete(mediaId);
   }
 
   async decrementProductStock(productId, quantity = 1) {

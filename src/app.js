@@ -163,6 +163,28 @@ function createApp({
     })
   );
 
+  // Serve uploaded JPEG/PNG bot media by unguessable UUID (strictly validated image bytes only)
+  app.get('/media/:id', createGeneralRateLimiter(), async (req, res, next) => {
+    try {
+      const mediaId = String(req.params.id || '').trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mediaId)) {
+        return res.status(404).json({ error: 'Media not found' });
+      }
+      const item = typeof db.getMediaById === 'function' ? await db.getMediaById(mediaId) : null;
+      if (!item || !item.data_base64 || !['image/jpeg', 'image/png'].includes(item.mime_type)) {
+        return res.status(404).json({ error: 'Media not found' });
+      }
+      const buf = Buffer.from(item.data_base64, 'base64');
+      res.setHeader('Content-Type', item.mime_type);
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(buf);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   // Serve ONLY the Admin Web Dashboard static assets (explicitly deny dotfiles & indexing)
   const adminPublicDir = path.resolve(__dirname, 'public/admin');
   app.use(

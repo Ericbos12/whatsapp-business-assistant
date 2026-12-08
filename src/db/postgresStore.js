@@ -104,6 +104,7 @@ class PostgresStore {
     system_instructions = null,
     brain_text = null,
     purpose_screening_enabled = false,
+    demo_trigger_only = false,
     whatsapp_provider = 'inherit',
     meta_phone_number_id = null,
     meta_waba_id = null,
@@ -134,7 +135,7 @@ class PostgresStore {
       `INSERT INTO tenants (
          id, name, owner_name, bot_role, pairing_phone, handover_phone,
          notification_webhook_url, notification_email, welcome_message,
-         system_instructions, brain_text, purpose_screening_enabled,
+         system_instructions, brain_text, purpose_screening_enabled, demo_trigger_only,
          whatsapp_provider, meta_phone_number_id, meta_waba_id, meta_access_token,
          commerce_enabled, currency, delivery_fee_minor, payment_provider,
          paystack_secret_key, paystack_public_key, payment_link_enabled,
@@ -142,9 +143,9 @@ class PostgresStore {
          admin_api_key, is_active, updated_at
        )
        VALUES (
-         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
-         $13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
-         $26,$27,NOW()
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,
+         $14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,
+         $27,$28,NOW()
        )
        RETURNING *`,
       [
@@ -160,6 +161,7 @@ class PostgresStore {
         cleanText(system_instructions, 8000) || null,
         cleanText(brain_text, 24000) || null,
         Boolean(purpose_screening_enabled),
+        Boolean(demo_trigger_only),
         normalizeWhatsappProvider(whatsapp_provider, 'inherit'),
         cleanText(meta_phone_number_id, 120) || null,
         cleanText(meta_waba_id, 120) || null,
@@ -213,6 +215,7 @@ class PostgresStore {
       system_instructions: (v) => cleanText(v, 8000) || null,
       brain_text: (v) => cleanText(v, 24000) || null,
       purpose_screening_enabled: (v) => Boolean(v),
+      demo_trigger_only: (v) => Boolean(v),
       automation_paused: (v) => Boolean(v),
       whatsapp_provider: (v) => normalizeWhatsappProvider(v, 'inherit'),
       meta_phone_number_id: (v) => cleanText(v, 120) || null,
@@ -979,6 +982,61 @@ class PostgresStore {
   async deleteProduct(productId, tenantId = null) {
     const values = [productId];
     let sql = 'DELETE FROM products WHERE id = $1';
+    if (tenantId) {
+      values.push(tenantId);
+      sql += ' AND tenant_id = $2';
+    }
+    const res = await this.pool.query(sql, values);
+    return res.rowCount > 0;
+  }
+
+  // --- Uploaded Bot Media (JPEG / PNG) ---
+
+  async createMedia({ tenantId = 'default', label, mimeType, sizeBytes, dataBase64 }) {
+    const tid = tenantId || 'default';
+    const cleanLabel = cleanText(label, 120) || 'Product Photo';
+    const res = await this.pool.query(
+      `INSERT INTO bot_media (tenant_id, label, mime_type, size_bytes, data_base64)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, tenant_id, label, mime_type, size_bytes, created_at`,
+      [tid, cleanLabel, mimeType, Number(sizeBytes) || 0, String(dataBase64 || '')]
+    );
+    const row = res.rows[0];
+    return row ? { ...row, url: `/media/${row.id}` } : null;
+  }
+
+  async listMedia({ tenantId = 'default' } = {}) {
+    const res = await this.pool.query(
+      `SELECT id, tenant_id, label, mime_type, size_bytes, created_at
+       FROM bot_media
+       WHERE tenant_id = $1
+       ORDER BY created_at DESC`,
+      [tenantId || 'default']
+    );
+    return res.rows.map((r) => ({ ...r, url: `/media/${r.id}` }));
+  }
+
+  async getMediaById(mediaId, tenantId = null) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(mediaId || ''))) {
+      return null;
+    }
+    const values = [mediaId];
+    let sql = 'SELECT * FROM bot_media WHERE id = $1';
+    if (tenantId) {
+      values.push(tenantId);
+      sql += ' AND tenant_id = $2';
+    }
+    const res = await this.pool.query(sql, values);
+    const row = res.rows[0];
+    return row ? { ...row, url: `/media/${row.id}` } : null;
+  }
+
+  async deleteMedia(mediaId, tenantId = null) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(mediaId || ''))) {
+      return false;
+    }
+    const values = [mediaId];
+    let sql = 'DELETE FROM bot_media WHERE id = $1';
     if (tenantId) {
       values.push(tenantId);
       sql += ' AND tenant_id = $2';

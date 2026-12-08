@@ -52,6 +52,7 @@
     trainBotName: document.getElementById('trainBotName'),
     trainBotOwner: document.getElementById('trainBotOwner'),
     trainScreening: document.getElementById('trainScreening'),
+    trainDemoTriggerOnly: document.getElementById('trainDemoTriggerOnly'),
     trainSubmitBtn: document.getElementById('trainSubmitBtn'),
     deleteBotBtn: document.getElementById('deleteBotBtn'),
     activeWelcomePreview: document.getElementById('activeWelcomePreview'),
@@ -59,6 +60,12 @@
     quickAlertsForm: document.getElementById('quickAlertsForm'),
     quickHandoverPhone: document.getElementById('quickHandoverPhone'),
     quickAlertEmail: document.getElementById('quickAlertEmail'),
+    mediaCountBadge: document.getElementById('mediaCountBadge'),
+    mediaUploadForm: document.getElementById('mediaUploadForm'),
+    mediaLabelInput: document.getElementById('mediaLabelInput'),
+    mediaFileInput: document.getElementById('mediaFileInput'),
+    mediaUploadBtn: document.getElementById('mediaUploadBtn'),
+    mediaGrid: document.getElementById('mediaGrid'),
 
     // Tab 2: Chats & Orders & Leads
     countChats: document.getElementById('countChats'),
@@ -118,7 +125,7 @@
     prodName: document.getElementById('prodName'),
     prodPrice: document.getElementById('prodPrice'),
     prodStock: document.getElementById('prodStock'),
-    prodImageUrl: document.getElementById('prodImageUrl')
+    prodImageFile: document.getElementById('prodImageFile')
   };
 
   let bannerTimer = null;
@@ -212,6 +219,55 @@
 
   function formatMoney(minor, currency = 'GHS') {
     return `${String(currency || 'GHS').toUpperCase()} ${(Number(minor || 0) / 100).toFixed(2)}`;
+  }
+
+  async function prepareImageUpload(file) {
+    if (!file) throw new Error('Please choose a JPEG or PNG image file.');
+    const nameLower = String(file.name || '').toLowerCase();
+    const validType =
+      file.type === 'image/jpeg' ||
+      file.type === 'image/png' ||
+      /\.(jpe?g|png)$/i.test(nameLower);
+    if (!validType) {
+      throw new Error('Only JPEG (.jpg/.jpeg) and PNG (.png) images are allowed.');
+    }
+
+    const readAsDataUrl = (blob) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.readAsDataURL(blob);
+      });
+
+    // Small JPEG/PNG files upload directly without re-encoding
+    if (file.size <= 900 * 1024 && (file.type === 'image/jpeg' || file.type === 'image/png')) {
+      return readAsDataUrl(file);
+    }
+
+    // Resize & compress large phone photos client-side so they stay crisp and under 1.2 MB
+    const rawDataUrl = await readAsDataUrl(file);
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1200;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          const scale = maxSide / Math.max(width, height);
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        const outMime = file.type === 'image/png' && file.size <= 1200 * 1024 ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(outMime, 0.84));
+      };
+      img.onerror = () => reject(new Error('Could not decode image. Please select a valid JPEG or PNG file.'));
+      img.src = rawDataUrl;
+    });
   }
 
   async function api(path, options = {}) {
@@ -374,7 +430,11 @@
     if (!t) return;
     els.activeWelcomePreview.textContent =
       t.welcome_message || 'Automatic default greeting (type "Welcome message: ..." in the box above to set your own).';
-    const screeningLabel = t.purpose_screening_enabled ? 'Screening: ON' : 'Screening: OFF';
+    const screeningLabel = t.demo_trigger_only
+      ? 'Demo-Only Trigger: ON (silent until "demo")'
+      : t.purpose_screening_enabled
+        ? 'Screening: ON'
+        : 'Screening: OFF';
     els.builtCountsLine.textContent = `Currently active: ${state.knowledgeCount} knowledge item(s) • ${state.productCount} priced item(s) • ${screeningLabel} • Bot ID: ${t.id}`;
   }
 
@@ -413,6 +473,9 @@
     els.trainBotName.value = tenant.name || '';
     els.trainBotOwner.value = tenant.owner_name || '';
     els.trainScreening.checked = Boolean(tenant.purpose_screening_enabled);
+    if (els.trainDemoTriggerOnly) {
+      els.trainDemoTriggerOnly.checked = Boolean(tenant.demo_trigger_only);
+    }
     els.brainTextInput.value = buildInitialBrainDraft(tenant, kbItems);
 
     els.quickHandoverPhone.value = tenant.handover_phone || '';
@@ -619,6 +682,46 @@
     }
   }
 
+  async function loadMedia() {
+    if (!els.mediaGrid) return;
+    const data = await api('/media');
+    const items = data.media || [];
+    if (els.mediaCountBadge) {
+      els.mediaCountBadge.textContent = `${items.length} photo${items.length === 1 ? '' : 's'}`;
+    }
+    els.mediaGrid.innerHTML = '';
+    if (!items.length) {
+      els.mediaGrid.innerHTML =
+        '<p class="muted" style="grid-column:1/-1;">No uploaded photos yet. Upload a JPEG or PNG above so your bot can send real product photos on WhatsApp.</p>';
+      return;
+    }
+    for (const m of items) {
+      const tile = document.createElement('div');
+      tile.className = 'media-tile';
+      const kb = Math.max(1, Math.round((Number(m.size_bytes) || 0) / 1024));
+      tile.innerHTML = `
+        <img src="${escapeHtml(m.url)}" alt="${escapeHtml(m.label)}" loading="lazy" />
+        <div class="media-tile-foot">
+          <span class="media-tile-label" title="${escapeHtml(m.label)}">${escapeHtml(m.label)}</span>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.35rem;">
+            <span class="muted" style="font-size:0.72rem;">${kb} KB</span>
+            <button type="button" class="btn btn-sm btn-danger" data-action="delete">Remove</button>
+          </div>
+        </div>
+      `;
+      tile.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+        try {
+          await api(`/media/${encodeURIComponent(m.id)}`, { method: 'DELETE' });
+          showBanner(`Removed photo "${m.label}".`);
+          await loadMedia();
+        } catch (err) {
+          showBanner(err.message, true);
+        }
+      });
+      els.mediaGrid.appendChild(tile);
+    }
+  }
+
   async function loadCatalog() {
     const data = await api('/products');
     const items = data.products || [];
@@ -634,10 +737,14 @@
       const div = document.createElement('div');
       div.className = 'list-item';
       const stock = p.stock_quantity === null || p.stock_quantity === undefined ? 'Unlimited' : `${p.stock_quantity} left`;
-      const photoBadge = p.image_url ? ' • 📷 Photo linked' : '';
+      const thumbHtml =
+        p.image_url && String(p.image_url).startsWith('/media/')
+          ? `<img class="prod-thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" />`
+          : '';
+      const photoBadge = p.image_url ? ' • 📷 Photo attached' : '';
       div.innerHTML = `
         <div class="list-item-head">
-          <span>${escapeHtml(p.name)} — <strong>${formatMoney(p.price_minor, p.currency)}</strong></span>
+          <span>${thumbHtml}${escapeHtml(p.name)} — <strong>${formatMoney(p.price_minor, p.currency)}</strong></span>
           <button type="button" class="btn btn-sm btn-danger" data-action="delete">Remove</button>
         </div>
         <p class="muted">Stock: ${stock}${photoBadge}</p>
@@ -665,7 +772,8 @@
         loadConversations(),
         loadOrders(),
         loadLeads(),
-        loadCatalog()
+        loadCatalog(),
+        loadMedia()
       ]);
     } catch (err) {
       if (err.authError) {
@@ -715,7 +823,8 @@
           brain_text: els.brainTextInput.value.trim(),
           name: els.trainBotName.value.trim(),
           owner_name: els.trainBotOwner.value.trim(),
-          purpose_screening_enabled: els.trainScreening.checked
+          purpose_screening_enabled: els.trainScreening.checked,
+          demo_trigger_only: Boolean(els.trainDemoTriggerOnly?.checked)
         })
       });
       const s = res.summary || {};
@@ -955,22 +1064,58 @@
     }
   });
 
+  if (els.mediaUploadForm) {
+    els.mediaUploadForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = els.mediaFileInput?.files?.[0];
+      const label = els.mediaLabelInput?.value?.trim() || file?.name?.replace(/\.[^.]+$/, '') || 'Product Photo';
+      const orig = els.mediaUploadBtn.textContent;
+      els.mediaUploadBtn.disabled = true;
+      els.mediaUploadBtn.textContent = 'Uploading...';
+      try {
+        const dataUrl = await prepareImageUpload(file);
+        await api('/media', {
+          method: 'POST',
+          body: JSON.stringify({ label, dataUrl })
+        });
+        els.mediaUploadForm.reset();
+        showBanner(`📷 Uploaded photo "${label}"! The bot can now send it on WhatsApp.`);
+        await loadMedia();
+      } catch (err) {
+        showBanner(err.message, true);
+      } finally {
+        els.mediaUploadBtn.disabled = false;
+        els.mediaUploadBtn.textContent = orig;
+      }
+    });
+  }
+
   els.quickProductForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
+      let uploadedUrl = null;
+      const prodFile = els.prodImageFile?.files?.[0];
+      if (prodFile) {
+        const dataUrl = await prepareImageUpload(prodFile);
+        const upRes = await api('/media', {
+          method: 'POST',
+          body: JSON.stringify({ label: els.prodName.value.trim(), dataUrl })
+        });
+        uploadedUrl = upRes.media?.url || null;
+      }
       await api('/products', {
         method: 'POST',
         body: JSON.stringify({
           name: els.prodName.value.trim(),
           price: els.prodPrice.value,
           stock_quantity: els.prodStock.value === '' ? null : Number(els.prodStock.value),
-          image_url: els.prodImageUrl?.value?.trim() || null,
+          image_url: uploadedUrl,
           is_active: true
         })
       });
       els.quickProductForm.reset();
-      showBanner('Item added.');
-      await loadCatalog();
+      showBanner(uploadedUrl ? 'Item & photo added.' : 'Item added.');
+      await Promise.all([loadCatalog(), loadMedia()]);
     } catch (err) {
       showBanner(err.message, true);
     }
