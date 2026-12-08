@@ -623,3 +623,81 @@ test('Direct JPEG/PNG upload sends uploaded photo on WhatsApp and Demo Trigger-O
     await ctx.close();
   }
 });
+
+test('Customized default bot does not leak hardcoded software-dev quick options or developer handover labels', async () => {
+  const ctx = await startTestServer({
+    env: { DEVELOPER_WHATSAPP_NUMBER: '233200572859' }
+  });
+  const masterHeaders = {
+    'X-Admin-Key': 'test_admin_key_123',
+    'Content-Type': 'application/json'
+  };
+
+  try {
+    // Customize the built-in default tenant to a food business (like Adwoa's Food)
+    const patchRes = await fetch(`${ctx.baseUrl}/api/admin/tenants/default`, {
+      method: 'PATCH',
+      headers: masterHeaders,
+      body: JSON.stringify({
+        name: "Adwoa's Food",
+        owner_name: 'Adwoa',
+        welcome_message: "Akwaaba! Welcome to Adwoa's Food. We are ready to take your delicious order today. How can we help you?",
+        purpose_screening_enabled: false,
+        commerce_enabled: false
+      })
+    });
+    assert.equal(patchRes.status, 200);
+
+    // 1. Greeting should send plain welcome text with NO hardcoded WhatsApp Chatbot / Website Development / Talk to Developer buttons
+    const hiRes = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'adwoa-hi-1',
+      from: '233247308419',
+      waId: '233247308419',
+      senderName: 'Customer',
+      type: 'text',
+      text: 'Hi'
+    });
+    assert.match(hiRes.replies[0], /Adwoa's Food/);
+    const greetingSent = ctx.whatsappClient.sentMessages.find((m) => m.to === '233247308419');
+    assert.equal(greetingSent.kind, 'text');
+    assert.equal(greetingSent.buttons, undefined);
+
+    // 2. Handover should reference Adwoa, not "the developer"
+    const handoverRes = await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'adwoa-human-2',
+      from: '233247308419',
+      waId: '233247308419',
+      senderName: 'Customer',
+      type: 'text',
+      text: 'I want to talk to a human representative'
+    });
+    assert.match(handoverRes.replies[0], /Adwoa/i);
+    assert.doesNotMatch(handoverRes.replies[0], /the developer/i);
+
+    // 3. When commerce_enabled is true on a customized default bot, greeting shows commerce buttons instead of dev buttons
+    const commercePatch = await fetch(`${ctx.baseUrl}/api/admin/tenants/default`, {
+      method: 'PATCH',
+      headers: masterHeaders,
+      body: JSON.stringify({ commerce_enabled: true })
+    });
+    assert.equal(commercePatch.status, 200);
+
+    await ctx.services.messageProcessor.processIncomingMessage({
+      tenantId: 'default',
+      waMessageId: 'adwoa-hi-3',
+      from: '233247308420',
+      waId: '233247308420',
+      senderName: 'Customer 2',
+      type: 'text',
+      text: 'Hello'
+    });
+    const commerceGreeting = ctx.whatsappClient.sentMessages.find((m) => m.to === '233247308420');
+    assert.equal(commerceGreeting.kind, 'buttons');
+    const titles = (commerceGreeting.buttons || []).map((b) => b.title);
+    assert.deepEqual(titles, ['Browse Menu', 'Track My Order']);
+  } finally {
+    await ctx.close();
+  }
+});

@@ -2,7 +2,8 @@ const {
   AI_IDENTITY_DISCLOSURE,
   FALLBACK_CONFUSED_MESSAGE,
   GENERAL_IT_FALLBACK,
-  DEMO_SAMPLE_IMAGES
+  DEMO_SAMPLE_IMAGES,
+  isCustomBusinessTenant
 } = require('../../config/constants');
 
 function pickDemoSampleImage(contextText = '') {
@@ -596,8 +597,7 @@ function generateClientTenantFallback({
 }
 
 function generateFallbackResponse({ tenant = null, userMessage, historyMessages = [], customer = {}, lead = null, conversation = {}, knowledgeBase = [], mediaItems = [] }) {
-  const hasCustomBrain = Boolean(tenant?.brain_text && String(tenant.brain_text).trim());
-  if ((tenant && tenant.id && tenant.id !== 'default') || hasCustomBrain) {
+  if (isCustomBusinessTenant(tenant)) {
     return generateClientTenantFallback({ tenant, userMessage, historyMessages, customer, lead, conversation, knowledgeBase, mediaItems });
   }
 

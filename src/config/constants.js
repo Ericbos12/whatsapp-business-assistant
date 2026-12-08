@@ -206,6 +206,28 @@ const DEMO_SAMPLE_IMAGES = {
   beauty: 'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=800&q=80'
 };
 
+const DEFAULT_TENANT_NAME = 'Software Engineering & AI Solutions';
+const DEFAULT_TENANT_BOT_ROLE = 'software engineer and IT solutions developer';
+
+/**
+ * Returns true for non-default client bots OR when the built-in `default` tenant
+ * has been customized with its own prompt/brain, welcome message, business name,
+ * role, or commerce storefront. Prevents hardcoded Eric/developer buttons, menus,
+ * prompts, and handover labels from leaking onto a customized business bot.
+ */
+function isCustomBusinessTenant(tenant) {
+  if (!tenant) return false;
+  if (tenant.id && tenant.id !== 'default') return true;
+  if (tenant.brain_text && String(tenant.brain_text).trim()) return true;
+  if (tenant.welcome_message && String(tenant.welcome_message).trim()) return true;
+  if (tenant.commerce_enabled) return true;
+  const name = String(tenant.name || '').trim();
+  if (name && name.toLowerCase() !== DEFAULT_TENANT_NAME.toLowerCase()) return true;
+  const role = String(tenant.bot_role || '').trim();
+  if (role && role.toLowerCase() !== DEFAULT_TENANT_BOT_ROLE.toLowerCase()) return true;
+  return false;
+}
+
 module.exports = {
   WELCOME_MESSAGE,
   BUSINESS_CONFIRMED_MESSAGE,
@@ -219,5 +241,8 @@ module.exports = {
   PURPOSE_SCREENING_BUTTONS,
   QUICK_SERVICE_BUTTONS,
   SERVICE_LIST_SECTIONS,
-  DEMO_SAMPLE_IMAGES
+  DEMO_SAMPLE_IMAGES,
+  DEFAULT_TENANT_NAME,
+  DEFAULT_TENANT_BOT_ROLE,
+  isCustomBusinessTenant
 };

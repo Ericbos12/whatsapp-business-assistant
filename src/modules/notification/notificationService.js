@@ -1,6 +1,7 @@
 const axios = require('axios');
 const nodemailer = require('nodemailer');
 const { getEnv } = require('../../config/env');
+const { isCustomBusinessTenant } = require('../../config/constants');
 const { logger } = require('../../utils/logger');
 
 /**
@@ -18,7 +19,7 @@ class NotificationService {
 
   formatDeveloperAlert({ customer, conversation, lead, reason, tenant = null }) {
     const header =
-      tenant && tenant.id !== 'default'
+      isCustomBusinessTenant(tenant)
         ? `🔔 Human Handover Request — ${tenant.name}`
         : '🔔 Human Handover / Client Follow-Up Request';
     const lines = [

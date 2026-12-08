@@ -5,7 +5,7 @@
  * never permanently hardcoded in code.
  */
 
-const { DEMO_SAMPLE_IMAGES } = require('../../config/constants');
+const { DEMO_SAMPLE_IMAGES, isCustomBusinessTenant } = require('../../config/constants');
 
 function formatKnowledgeBase(items = []) {
   const active = items.filter((item) => item.is_active !== false);
@@ -208,8 +208,7 @@ function buildSystemPrompt({
   lead = null,
   conversation = {}
 }) {
-  const hasCustomBrain = Boolean(tenant?.brain_text && String(tenant.brain_text).trim());
-  if ((tenant && tenant.id && tenant.id !== 'default') || hasCustomBrain) {
+  if (isCustomBusinessTenant(tenant)) {
     return buildClientTenantPrompt({ tenant, knowledgeBase, products, activeOrder, mediaItems, customer, lead, conversation });
   }
 

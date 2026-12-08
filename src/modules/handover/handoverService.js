@@ -1,5 +1,5 @@
 const { logger } = require('../../utils/logger');
-const { PERSONAL_HANDOVER_MESSAGE } = require('../../config/constants');
+const { PERSONAL_HANDOVER_MESSAGE, isCustomBusinessTenant } = require('../../config/constants');
 
 const HANDOVER_PATTERNS = [
   /\b(speak|talk|chat|connect)\s+(to|with)\s+(the\s+)?(developer|human|person|engineer|owner|someone|agent|representative)\b/i,
@@ -35,8 +35,8 @@ class HandoverService {
    */
   async triggerHandover({ customer, conversation, lead, reason, tenant = null, whatsappClient = null }) {
     const tenantId = tenant?.id || conversation?.tenant_id || 'default';
-    const isCustomTenant = Boolean(tenant && tenant.id !== 'default');
-    const ownerLabel = isCustomTenant ? (tenant.owner_name || 'our team') : 'the developer';
+    const isCustomTenant = isCustomBusinessTenant(tenant);
+    const ownerLabel = isCustomTenant ? (tenant.owner_name || tenant.name || 'our team') : 'the developer';
     const cleanReason = reason || `Customer requested direct assistance from ${ownerLabel}`;
     const isPaymentQuery = PAYMENT_PATTERN.test(cleanReason);
 
@@ -123,7 +123,7 @@ class HandoverService {
    */
   async triggerPersonalHandover({ customer, conversation, reason, tenant = null, whatsappClient = null }) {
     const tenantId = tenant?.id || conversation?.tenant_id || 'default';
-    const isCustomTenant = Boolean(tenant && tenant.id !== 'default');
+    const isCustomTenant = isCustomBusinessTenant(tenant);
     const ownerName = isCustomTenant ? (tenant.owner_name || tenant.name || 'the owner') : 'Eric';
     const cleanReason =
       reason || `Non-business / personal message — sender asked to reach ${ownerName} directly`;

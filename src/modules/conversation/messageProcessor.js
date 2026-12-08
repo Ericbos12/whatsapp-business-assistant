@@ -5,7 +5,8 @@ const {
   FALLBACK_ERROR_MESSAGE,
   PURPOSE_SCREENING_BUTTONS,
   QUICK_SERVICE_BUTTONS,
-  SERVICE_LIST_SECTIONS
+  SERVICE_LIST_SECTIONS,
+  isCustomBusinessTenant
 } = require('../../config/constants');
 const { getEnv } = require('../../config/env');
 const { logger } = require('../../utils/logger');
@@ -165,7 +166,7 @@ class MessageProcessor {
 
   buildTenantWelcomeMessage(tenant) {
     if (tenant?.welcome_message) return tenant.welcome_message;
-    if (!tenant || tenant.id === 'default') return WELCOME_MESSAGE;
+    if (!tenant || !isCustomBusinessTenant(tenant)) return WELCOME_MESSAGE;
     const owner = tenant.owner_name || 'our team';
     if (tenant.purpose_screening_enabled) {
       return `Hello! 👋 Welcome to *${tenant.name}*!\n\nI'm ${tenant.name}'s AI-powered virtual assistant. Are you messaging for *business purposes*, or is it for *something else*?\n\nIf it's for something else, just let me know and ${owner} will reach out to you shortly.`;
@@ -174,12 +175,12 @@ class MessageProcessor {
   }
 
   buildTenantBusinessConfirmedMessage(tenant) {
-    if (!tenant || tenant.id === 'default') return BUSINESS_CONFIRMED_MESSAGE;
+    if (!tenant || !isCustomBusinessTenant(tenant)) return BUSINESS_CONFIRMED_MESSAGE;
     return `Great! I'd be happy to help you with *${tenant.name}*. What can I assist you with today?`;
   }
 
   buildTenantClarificationMessage(tenant) {
-    if (!tenant || tenant.id === 'default') return PURPOSE_CLARIFICATION_MESSAGE;
+    if (!tenant || !isCustomBusinessTenant(tenant)) return PURPOSE_CLARIFICATION_MESSAGE;
     const owner = tenant.owner_name || 'our team';
     return `Just to be sure—are you reaching out for *business purposes* regarding ${tenant.name}, or is it for *something else*? Reply *1* for Business or *2* for Something else, and if it's something else ${owner} will reach out to you shortly.`;
   }
@@ -340,6 +341,7 @@ class MessageProcessor {
       is_active: true
     };
     const isDefaultTenant = tenant.id === 'default';
+    const useDefaultDevCopy = !isCustomBusinessTenant(tenant);
     const client = await this.resolveClientForTenant(tenant);
 
     // 1. Duplicate webhook message protection (scoped per tenant)
@@ -603,13 +605,13 @@ class MessageProcessor {
           to: customer.phone,
           conversationId: conversation.id,
           text: this.buildTenantWelcomeMessage(tenant),
-          interactiveMode: isDefaultTenant
+          interactiveMode: useDefaultDevCopy
             ? 'welcome_buttons'
             : tenant.commerce_enabled
               ? 'custom_buttons'
               : 'text',
           interactivePayload:
-            !isDefaultTenant && tenant.commerce_enabled
+            !useDefaultDevCopy && tenant.commerce_enabled
               ? {
                   buttons: [
                     { id: 'catalog_show', title: 'Browse Menu' },
@@ -671,7 +673,7 @@ class MessageProcessor {
           to: customer.phone,
           conversationId: conversation.id,
           text: this.buildTenantBusinessConfirmedMessage(tenant),
-          interactiveMode: isDefaultTenant ? 'welcome_buttons' : 'text'
+          interactiveMode: useDefaultDevCopy ? 'welcome_buttons' : 'text'
         });
         replies.push(out.saved.content);
         return {
@@ -736,7 +738,7 @@ class MessageProcessor {
     }
 
     // 8. Handle unreadable voice note / captionless media gently
-    const ownerLabel = isDefaultTenant ? 'the developer' : (tenant.owner_name || 'our team');
+    const ownerLabel = useDefaultDevCopy ? 'the developer' : (tenant.owner_name || tenant.name || 'our team');
     if (incoming.type === 'audio' && !transcript) {
       const replyText =
         `Thanks for your voice note! I couldn't transcribe the audio automatically right now—could you type a quick summary of what you need, or let me know if you'd like ${ownerLabel} to listen and follow up?`;
@@ -996,14 +998,17 @@ class MessageProcessor {
       }
 
       // Send AI response (with real WhatsApp image when aiResult.image_url is present)
+      const fallbackErrText = useDefaultDevCopy
+        ? FALLBACK_ERROR_MESSAGE
+        : `I'm having a quick technical issue on my end right now. Please try sending that again in a moment, or let me know if you'd like to speak directly with ${ownerLabel}.`;
       const out = await this.dispatchOutbound({
         tenantId: tenant.id,
         tenant,
         to: updatedCustomer.phone,
         conversationId: conversation.id,
-        text: aiResult.reply || FALLBACK_ERROR_MESSAGE,
+        text: aiResult.reply || fallbackErrText,
         imageUrl: aiResult.image_url || null,
-        interactiveMode: isDefaultTenant && aiResult.show_service_list ? 'service_list' : 'text'
+        interactiveMode: useDefaultDevCopy && aiResult.show_service_list ? 'service_list' : 'text'
       });
       replies.push(out.saved.content);
 
@@ -1018,11 +1023,14 @@ class MessageProcessor {
       };
     } catch (err) {
       logger.error({ tenantId: tenant.id, err: err.message, conversationId: conversation.id }, 'Message processing failed');
+      const fallbackErrText = useDefaultDevCopy
+        ? FALLBACK_ERROR_MESSAGE
+        : `I'm having a quick technical issue on my end right now. Please try sending that again in a moment, or let me know if you'd like to speak directly with ${ownerLabel}.`;
       const out = await this.dispatchOutbound({
         tenantId: tenant.id,
         to: customer.phone,
         conversationId: conversation.id,
-        text: FALLBACK_ERROR_MESSAGE
+        text: fallbackErrText
       });
       replies.push(out.saved.content);
       return { duplicate: false, conversationId: conversation.id, error: err.message, replies };
