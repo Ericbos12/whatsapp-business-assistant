@@ -4,26 +4,42 @@ const { safeJsonParse } = require('../../utils/sanitize');
 const { logger } = require('../../utils/logger');
 
 const DEFAULT_FALLBACK_MODELS = [
-  'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
   'gemini-3.1-flash-lite',
   'gemini-3-flash-preview',
   'gemini-flash-lite-latest',
-  'gemini-3.8-flash'
+  'gemini-3.6-flash'
 ];
+
+// In-memory cooldown per model so 429/503/404 models are skipped in 0ms on subsequent messages
+const modelCooldownUntil = new Map();
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function markModelFailure(model, err) {
+  const status = err?.response?.status;
+  let cooldownMs = 30 * 1000;
+  if (status === 404) cooldownMs = 30 * 60 * 1000;
+  else if (status === 429) cooldownMs = 5 * 60 * 1000;
+  else if (status === 503 || err?.code === 'ECONNABORTED' || err?.code === 'ETIMEDOUT') {
+    cooldownMs = 45 * 1000;
+  }
+  modelCooldownUntil.set(model, Date.now() + cooldownMs);
+}
+
 function buildCandidateModels(configuredModel) {
   const clean = String(configuredModel || '').trim();
-  // Keep proven fast Gemini 3.5/3.6 models ahead of volatile `-latest` aliases
-  if (!clean || clean === 'gemini-flash-lite-latest' || clean === 'gemini-flash-latest') {
-    return Array.from(new Set([...DEFAULT_FALLBACK_MODELS, clean].filter(Boolean)));
-  }
-  return Array.from(new Set([clean, ...DEFAULT_FALLBACK_MODELS].filter(Boolean)));
+  const baseList =
+    !clean || clean === 'gemini-flash-lite-latest' || clean === 'gemini-flash-latest'
+      ? [...DEFAULT_FALLBACK_MODELS]
+      : Array.from(new Set([clean, ...DEFAULT_FALLBACK_MODELS]));
+
+  const now = Date.now();
+  const active = baseList.filter((m) => (modelCooldownUntil.get(m) || 0) <= now);
+  // If every model is in cooldown, probe only the top 2 so failover stays snappy
+  return active.length > 0 ? active : baseList.slice(0, 2);
 }
 
 function extractTextFromParts(parts = []) {
@@ -114,9 +130,12 @@ async function generateWithGemini({ systemPrompt, historyMessages, userMessage, 
 
   for (const model of candidateModels) {
     try {
-      return await tryModel(model, Math.min(env.aiTimeoutMs, 12000));
+      const result = await tryModel(model, Math.min(env.aiTimeoutMs, 6500));
+      modelCooldownUntil.delete(model);
+      return result;
     } catch (err) {
       const status = err.response?.status;
+      markModelFailure(model, err);
       if (status === 503 || err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
         retryableModels.push(model);
       }
@@ -125,12 +144,15 @@ async function generateWithGemini({ systemPrompt, historyMessages, userMessage, 
     }
   }
 
-  // One quick retry pass for transient 503 / timeout spikes on top models before giving up
-  if (retryableModels.length > 0) {
-    await delay(1200);
-    for (const model of retryableModels.slice(0, 2)) {
+  // Only do a retry pass if no secondary backup (OpenRouter/OpenAI) is configured
+  const hasSecondaryBackup = Boolean(env.openaiApiKey);
+  if (!hasSecondaryBackup && retryableModels.length > 0) {
+    await delay(1000);
+    for (const model of retryableModels.slice(0, 1)) {
       try {
-        return await tryModel(model, Math.min(env.aiTimeoutMs, 12000));
+        const result = await tryModel(model, Math.min(env.aiTimeoutMs, 8000));
+        modelCooldownUntil.delete(model);
+        return result;
       } catch (err) {
         const status = err.response?.status;
         logger.warn({ model, status, err: err.message }, 'Gemini retry attempt failed');

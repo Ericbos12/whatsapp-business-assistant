@@ -710,6 +710,14 @@ class BaileysWhatsAppClient {
 
   async markRead() {}
 
+  async sendTyping(toPhone) {
+    if (!this.isConfigured() || typeof this.sock?.sendPresenceUpdate !== 'function') return;
+    try {
+      const jid = this.resolveJid(toPhone);
+      await this.sock.sendPresenceUpdate('composing', jid);
+    } catch {}
+  }
+
   async downloadBaileysMediaBuffer(rawMessage) {
     if (!this.baileys?.downloadMediaMessage || !rawMessage) {
       throw new Error('Baileys media download unavailable');

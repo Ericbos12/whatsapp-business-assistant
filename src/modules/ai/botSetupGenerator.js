@@ -5,13 +5,11 @@ const { logger } = require('../../utils/logger');
 
 const VALID_CATEGORIES = new Set(['service', 'pricing', 'faq', 'policy', 'business_info']);
 const GEMINI_MODELS = [
-  'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
   'gemini-3.1-flash-lite',
   'gemini-3-flash-preview',
   'gemini-flash-lite-latest',
-  'gemini-3.8-flash'
+  'gemini-3.6-flash'
 ];
 
 function isDirectAiPrompt(text = '') {

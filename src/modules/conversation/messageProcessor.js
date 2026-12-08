@@ -838,6 +838,9 @@ class MessageProcessor {
 
     // 10. Generate grounded AI response with full per-user memory & tenant knowledge base
     try {
+      if (client?.isConfigured() && typeof client.sendTyping === 'function') {
+        client.sendTyping(customer.phone).catch(() => {});
+      }
       const [recentMessages, knowledgeBase, products, activeOrder, mediaItems] = await Promise.all([
         this.db.getRecentMessages(conversation.id, env.aiMaxHistoryMessages),
         this.db.listKnowledgeBase({ tenantId: tenant.id, activeOnly: true }),

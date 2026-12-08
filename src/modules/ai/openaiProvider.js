@@ -38,19 +38,20 @@ async function generateWithOpenAI({ systemPrompt, historyMessages, userMessage, 
     messages
   };
 
+  const reqTimeout = Math.min(env.aiTimeoutMs, 14000);
   let res;
   try {
     res = await httpClient.post(
       `${env.openaiBaseUrl}/chat/completions`,
       isOpenRouter ? basePayload : { ...basePayload, response_format: { type: 'json_object' } },
-      { headers, timeout: env.aiTimeoutMs }
+      { headers, timeout: reqTimeout }
     );
   } catch (err) {
     const status = err.response?.status;
     if (!isOpenRouter && (status === 400 || status === 422)) {
       res = await httpClient.post(`${env.openaiBaseUrl}/chat/completions`, basePayload, {
         headers,
-        timeout: env.aiTimeoutMs
+        timeout: reqTimeout
       });
     } else {
       throw err;
